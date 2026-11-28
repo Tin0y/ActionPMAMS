@@ -584,7 +584,12 @@ onMounted(async () => {
   if (sessionUser) {
     const isAdmin = sessionUser.activeRole === 'ROLE_ADMIN' || sessionUser.role === 'ROLE_ADMIN' || sessionUser.role === 'System Administrator';
     notificationService.connectStream();
-    await Promise.all([syncFromBackendApi(isAdmin), syncOptionsWithBackend()]);
+    startNotificationPolling();
+    await Promise.all([
+      syncFromBackendApi(isAdmin),
+      syncOptionsWithBackend(),
+      notificationService.syncNotificationsWithBackend()
+    ]);
     if (isAdmin && userAccounts.value.length === 0) {
       const serverUsers = await fetchSanitizedUsersFromApi();
       if (serverUsers && serverUsers.length > 0) {
@@ -643,6 +648,24 @@ const handleRealtimeAlert = (e: Event) => {
   }
 };
 
+let notificationSyncTimer: ReturnType<typeof setInterval> | null = null;
+
+const startNotificationPolling = () => {
+  if (notificationSyncTimer !== null) return;
+  notificationSyncTimer = setInterval(() => {
+    if (currentUser.value && (typeof document === 'undefined' || document.visibilityState !== 'hidden')) {
+      void notificationService.syncNotificationsWithBackend();
+    }
+  }, 30000);
+};
+
+const stopNotificationPolling = () => {
+  if (notificationSyncTimer !== null) {
+    clearInterval(notificationSyncTimer);
+    notificationSyncTimer = null;
+  }
+};
+
 const handleWindowFocusRefresh = () => {
   if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
   if (!currentUser.value) return;
@@ -653,6 +676,7 @@ const handleWindowFocusRefresh = () => {
   const isAdmin = role === 'ROLE_ADMIN' || role === 'System Administrator';
   syncFromBackendApi(isAdmin).catch(() => {});
   syncOptionsWithBackend().catch(() => {});
+  notificationService.syncNotificationsWithBackend().catch(() => {});
 };
 
   window.addEventListener('resize', handleResize);
@@ -664,6 +688,7 @@ const handleWindowFocusRefresh = () => {
 });
 
 onUnmounted(() => {
+  stopNotificationPolling();
   if (unsubActivities) unsubActivities();
   if (unsubUsers) unsubUsers();
   if (unsubFolders) unsubFolders();
@@ -1367,9 +1392,14 @@ const handleContinueAsUser = async (account: UserAccount) => {
 
   const isAdmin = roleToUse === 'ROLE_ADMIN' || roleToUse === 'System Administrator';
   notificationService.connectStream();
+  startNotificationPolling();
   addToast('Session Activated', `Signed in as ${effectiveUser.name} (${formatRoleLabel(roleToUse)}).`, 'info');
 
-  await Promise.all([syncFromBackendApi(isAdmin), syncOptionsWithBackend()]);
+  await Promise.all([
+    syncFromBackendApi(isAdmin),
+    syncOptionsWithBackend(),
+    notificationService.syncNotificationsWithBackend()
+  ]);
 
   try {
     const rawOrgs = localStorage.getItem('msun_student_organizations');
@@ -1411,7 +1441,10 @@ const handleSwitchRole = async (newRole: UserRole) => {
   currentAdminTab.value = 'dashboard';
 
   const isAdmin = newRole === 'ROLE_ADMIN' || newRole === 'System Administrator';
-  await syncFromBackendApi(isAdmin);
+  await Promise.all([
+    syncFromBackendApi(isAdmin),
+    notificationService.syncNotificationsWithBackend()
+  ]);
   if (isAdmin) {
     const serverUsers = await fetchSanitizedUsersFromApi();
     if (serverUsers && serverUsers.length > 0) {
@@ -1513,6 +1546,7 @@ const handleUpdateProfile = async (updatedData: Partial<UserAccount>) => {
 const handleLogout = async () => {
   isProfileModalOpen.value = false;
   isLogoutPromptOpen.value = false;
+  stopNotificationPolling();
   notificationService.disconnectStream();
   await logoutSession();
   authenticatedUser.value = null;

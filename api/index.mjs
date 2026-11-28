@@ -7931,6 +7931,169 @@ var emailService = new EmailService();
 
 // backend/controllers/NotificationController.ts
 init_AuthService();
+
+// backend/repositories/NotificationRepository.ts
+init_database();
+var VALID_TYPES = /* @__PURE__ */ new Set(["APPROVAL", "SUBMISSION", "DEFERRAL", "SYSTEM", "EMAIL"]);
+var VALID_DELIVERY = /* @__PURE__ */ new Set(["DELIVERED", "SENT", "SIMULATED"]);
+var NotificationRepository = class {
+  /**
+   * Lists the most recent notifications stored in PostgreSQL.
+   */
+  async listRecent(limit = 200) {
+    const safeLimit = Math.max(1, Math.min(500, Math.floor(limit)));
+    const sql = `
+      SELECT
+        notification_id AS "id",
+        target_org_id AS "targetOrgId",
+        target_role AS "targetRole",
+        user_id AS "userId",
+        activity_id AS "activityId",
+        activity_title AS "activityTitle",
+        type AS "type",
+        title AS "title",
+        message AS "message",
+        actor_name AS "actorName",
+        actor_role AS "actorRole",
+        stage_name AS "stageName",
+        to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "timestamp",
+        is_read AS "isRead",
+        COALESCE(read_by_users, '[]'::jsonb) AS "readByUsers",
+        email_id AS "emailId",
+        gmail_compose_url AS "gmailComposeUrl",
+        delivery_status AS "deliveryStatus"
+      FROM apmams.notifications
+      ORDER BY created_at DESC
+      LIMIT ${safeLimit}
+    `;
+    const rows = await query(sql);
+    return rows.map((row) => ({
+      id: String(row.id),
+      targetOrgId: String(row.targetOrgId || ""),
+      targetRole: row.targetRole || null,
+      userId: row.userId || null,
+      activityId: row.activityId || null,
+      activityTitle: row.activityTitle || null,
+      type: VALID_TYPES.has(row.type) ? row.type : "SYSTEM",
+      title: String(row.title || ""),
+      message: String(row.message || ""),
+      actorName: row.actorName || null,
+      actorRole: row.actorRole || null,
+      stageName: row.stageName || null,
+      timestamp: row.timestamp || (/* @__PURE__ */ new Date()).toISOString(),
+      isRead: Boolean(row.isRead),
+      readByUsers: Array.isArray(row.readByUsers) ? row.readByUsers.map(String) : [],
+      emailId: row.emailId || null,
+      gmailComposeUrl: row.gmailComposeUrl || null,
+      deliveryStatus: VALID_DELIVERY.has(row.deliveryStatus) ? row.deliveryStatus : null
+    }));
+  }
+  /**
+   * Persists one or more notifications into PostgreSQL (idempotent by notification_id).
+   */
+  async createMany(items) {
+    if (!Array.isArray(items) || items.length === 0) return;
+    const values = items.filter((item) => item && item.id && item.title && item.message).map((item) => {
+      const type = VALID_TYPES.has(String(item.type || "").toUpperCase()) ? String(item.type).toUpperCase() : "SYSTEM";
+      const deliveryStatus = VALID_DELIVERY.has(String(item.deliveryStatus || "").toUpperCase()) ? String(item.deliveryStatus).toUpperCase() : null;
+      const createdAt = item.timestamp && !Number.isNaN(Date.parse(item.timestamp)) ? `${sqlText(new Date(item.timestamp).toISOString())}::timestamptz` : "CURRENT_TIMESTAMP";
+      return `(
+          ${sqlText(String(item.id).slice(0, 128))},
+          ${sqlText(String(item.targetOrgId || "").slice(0, 128))},
+          ${item.targetRole ? sqlText(String(item.targetRole).slice(0, 64)) : "NULL"},
+          ${item.userId ? sqlText(String(item.userId).slice(0, 128)) : "NULL"},
+          ${item.activityId ? sqlText(String(item.activityId).slice(0, 128)) : "NULL"},
+          ${item.activityTitle ? sqlText(String(item.activityTitle)) : "NULL"},
+          ${sqlText(type)},
+          ${sqlText(String(item.title))},
+          ${sqlText(String(item.message))},
+          ${item.actorName ? sqlText(String(item.actorName)) : "NULL"},
+          ${item.actorRole ? sqlText(String(item.actorRole).slice(0, 64)) : "NULL"},
+          ${item.stageName ? sqlText(String(item.stageName)) : "NULL"},
+          ${sqlEscape(Boolean(item.isRead))},
+          '[]'::jsonb,
+          ${item.emailId ? sqlText(String(item.emailId)) : "NULL"},
+          ${item.gmailComposeUrl ? sqlText(String(item.gmailComposeUrl)) : "NULL"},
+          ${deliveryStatus ? sqlText(deliveryStatus) : "NULL"},
+          ${createdAt}
+        )`;
+    });
+    if (values.length === 0) return;
+    const sql = `
+      INSERT INTO apmams.notifications (
+        notification_id,
+        target_org_id,
+        target_role,
+        user_id,
+        activity_id,
+        activity_title,
+        type,
+        title,
+        message,
+        actor_name,
+        actor_role,
+        stage_name,
+        is_read,
+        read_by_users,
+        email_id,
+        gmail_compose_url,
+        delivery_status,
+        created_at
+      )
+      VALUES ${values.join(",\n")}
+      ON CONFLICT (notification_id) DO NOTHING;
+    `;
+    await executeRawSql(sql);
+  }
+  /**
+   * Marks a single notification as read for the specified user.
+   */
+  async markRead(notificationId, userId) {
+    if (!notificationId || !userId) return;
+    const userJson = sqlEscape([userId]);
+    const sql = `
+      UPDATE apmams.notifications
+      SET read_by_users = CASE
+        WHEN NOT (COALESCE(read_by_users, '[]'::jsonb) @> ${userJson})
+          THEN COALESCE(read_by_users, '[]'::jsonb) || ${userJson}
+        ELSE COALESCE(read_by_users, '[]'::jsonb)
+      END
+      WHERE notification_id = ${sqlText(notificationId)};
+    `;
+    await executeRawSql(sql);
+  }
+  /**
+   * Marks multiple notifications as read for the specified user.
+   */
+  async markAllRead(notificationIds, userId) {
+    const cleanIds = (notificationIds || []).filter(Boolean).slice(0, 500);
+    if (cleanIds.length === 0 || !userId) return;
+    const idList = cleanIds.map((id) => sqlText(id)).join(", ");
+    const userJson = sqlEscape([userId]);
+    const sql = `
+      UPDATE apmams.notifications
+      SET read_by_users = CASE
+        WHEN NOT (COALESCE(read_by_users, '[]'::jsonb) @> ${userJson})
+          THEN COALESCE(read_by_users, '[]'::jsonb) || ${userJson}
+        ELSE COALESCE(read_by_users, '[]'::jsonb)
+      END
+      WHERE notification_id IN (${idList});
+    `;
+    await executeRawSql(sql);
+  }
+  /**
+   * Deletes a notification by ID.
+   */
+  async deleteById(notificationId) {
+    if (!notificationId) return;
+    await executeRawSql(
+      `DELETE FROM apmams.notifications WHERE notification_id = ${sqlText(notificationId)};`
+    );
+  }
+};
+var notificationRepository = new NotificationRepository();
+
+// backend/controllers/NotificationController.ts
 var notificationController = Router6();
 notificationController.use(requireAuth);
 var sseClients = /* @__PURE__ */ new Map();
@@ -8079,6 +8242,181 @@ notificationController.get("/status", requireAdmin, (req, res) => {
     connectedRealtimeClients: sseClients.size,
     gmail: emailService.getStatus()
   });
+});
+var COLLEGE_AFFILIATED_ORGS = {
+  CBIT: ["CBIT", "CBIT-SC", "BITS", "JPIA", "YMS", "JPMAP", "MESO"],
+  CELS: ["CELS", "ELSSA", "BIO", "PSYCH", "ELS"],
+  CFMS: ["CFMS", "CMFS", "FIMSSO", "FISH", "AQUA"],
+  CESS: ["CESS", "EDUC"]
+};
+function orgBelongsToCollege(targetOrgId, collegeId) {
+  const target = targetOrgId.trim().toUpperCase();
+  const college = collegeId.trim().toUpperCase();
+  if (!target || !college) return false;
+  if (target === college || target.startsWith(college)) return true;
+  const list = COLLEGE_AFFILIATED_ORGS[college];
+  return Array.isArray(list) ? list.includes(target) : false;
+}
+function isNotificationVisibleToUser(notif, user) {
+  const role = (user.activeRole || user.role || "").trim();
+  const upperRole = role.toUpperCase();
+  if (upperRole === "ROLE_ADMIN" || upperRole === "SYSTEM ADMINISTRATOR") {
+    return true;
+  }
+  if (notif.userId && notif.userId === user.id) {
+    return true;
+  }
+  const targetRole = (notif.targetRole || "").trim().toUpperCase();
+  const targetOrg = (notif.targetOrgId || "").trim().toUpperCase();
+  const userOrg = (user.orgId || "").trim().toUpperCase();
+  const userCollege = (user.collegeId || "").trim().toUpperCase();
+  if (upperRole === "ROLE_ADVISER" || upperRole.includes("ADVISER")) {
+    if (targetRole !== "ROLE_ADVISER" && targetRole !== "ADVISER") return false;
+    if (!targetOrg) return true;
+    if (userOrg && userOrg !== "ADMIN" && userOrg !== "COLLEGE" && targetOrg === userOrg) return true;
+    if (userCollege && orgBelongsToCollege(targetOrg, userCollege)) return true;
+    return !userOrg && !userCollege;
+  }
+  if (upperRole === "ROLE_DEAN" || upperRole.includes("DEAN")) {
+    if (targetRole !== "ROLE_DEAN" && targetRole !== "DEAN" && targetRole !== "COLLEGE DEAN") return false;
+    if (!targetOrg) return true;
+    if (userCollege && orgBelongsToCollege(targetOrg, userCollege)) return true;
+    if (userOrg && userOrg !== "ADMIN" && userOrg !== "COLLEGE" && targetOrg === userOrg) return true;
+    return false;
+  }
+  if (upperRole === "ROLE_OSD" || upperRole.includes("OSD") || upperRole.includes("STUDENT DEVELOPMENT")) {
+    return targetRole === "ROLE_OSD" || targetRole === "OSD" || targetRole === "ROLE_OSAS";
+  }
+  if (upperRole === "ROLE_OVCSAS" || upperRole.includes("OVCSAS") || upperRole.includes("VICE CHANCELLOR")) {
+    return targetRole === "ROLE_OVCSAS" || targetRole === "OVCSAS";
+  }
+  if (userOrg && targetOrg === userOrg) {
+    return !targetRole || targetRole === "ROLE_ORGANIZATION" || targetRole === "ORGANIZATION";
+  }
+  return false;
+}
+notificationController.get("/", async (req, res) => {
+  if (rejectImpersonationAttempt(req, res)) return;
+  const user = req.authUser;
+  if (!user) {
+    return res.status(401).json({ success: false, message: "Authentication required." });
+  }
+  try {
+    const all = await notificationRepository.listRecent(250);
+    const visible = all.filter((n) => isNotificationVisibleToUser(n, user)).map(({ readByUsers, ...rest }) => ({
+      ...rest,
+      isRead: Boolean(rest.isRead || readByUsers.includes(user.id))
+    }));
+    return res.status(200).json({
+      success: true,
+      notifications: visible
+    });
+  } catch (error) {
+    console.error("[NotificationController] Fetch error:", error);
+    return res.status(500).json({
+      success: false,
+      message: error?.message || "Failed to fetch notifications."
+    });
+  }
+});
+notificationController.post("/", async (req, res) => {
+  if (rejectImpersonationAttempt(req, res)) return;
+  const user = req.authUser;
+  if (!user) {
+    return res.status(401).json({ success: false, message: "Authentication required." });
+  }
+  try {
+    const rawBody = req.body || {};
+    const items = Array.isArray(rawBody.notifications) ? rawBody.notifications : rawBody.notification ? [rawBody.notification] : rawBody.id && rawBody.title ? [rawBody] : [];
+    if (items.length === 0) {
+      return res.status(400).json({ success: false, message: "No valid notifications provided." });
+    }
+    await notificationRepository.createMany(items);
+    for (const item of items) {
+      broadcastNotification({
+        type: item.type || "SYSTEM",
+        title: item.title,
+        message: item.message,
+        activityId: item.activityId,
+        activityTitle: item.activityTitle,
+        actorName: item.actorName || user.name,
+        actorRole: item.actorRole || user.activeRole || user.role,
+        targetOrgId: item.targetOrgId,
+        targetUserId: item.userId,
+        timestamp: item.timestamp || (/* @__PURE__ */ new Date()).toISOString(),
+        emailId: item.emailId,
+        gmailComposeUrl: item.gmailComposeUrl
+      });
+    }
+    return res.status(201).json({
+      success: true,
+      savedCount: items.length
+    });
+  } catch (error) {
+    console.error("[NotificationController] Create error:", error);
+    return res.status(500).json({
+      success: false,
+      message: error?.message || "Failed to save notifications."
+    });
+  }
+});
+notificationController.patch("/:id/read", async (req, res) => {
+  if (rejectImpersonationAttempt(req, res)) return;
+  const user = req.authUser;
+  if (!user) {
+    return res.status(401).json({ success: false, message: "Authentication required." });
+  }
+  try {
+    await notificationRepository.markRead(req.params.id, user.id);
+    return res.status(200).json({ success: true });
+  } catch (error) {
+    console.error("[NotificationController] Mark read error:", error);
+    return res.status(500).json({
+      success: false,
+      message: error?.message || "Failed to mark notification as read."
+    });
+  }
+});
+notificationController.post("/read-all", async (req, res) => {
+  if (rejectImpersonationAttempt(req, res)) return;
+  const user = req.authUser;
+  if (!user) {
+    return res.status(401).json({ success: false, message: "Authentication required." });
+  }
+  try {
+    const all = await notificationRepository.listRecent(250);
+    const visibleIds = all.filter((n) => isNotificationVisibleToUser(n, user)).map((n) => n.id);
+    await notificationRepository.markAllRead(visibleIds, user.id);
+    return res.status(200).json({ success: true, markedCount: visibleIds.length });
+  } catch (error) {
+    console.error("[NotificationController] Mark all read error:", error);
+    return res.status(500).json({
+      success: false,
+      message: error?.message || "Failed to mark all notifications as read."
+    });
+  }
+});
+notificationController.delete("/:id", async (req, res) => {
+  if (rejectImpersonationAttempt(req, res)) return;
+  const user = req.authUser;
+  if (!user) {
+    return res.status(401).json({ success: false, message: "Authentication required." });
+  }
+  try {
+    const all = await notificationRepository.listRecent(250);
+    const target = all.find((n) => n.id === req.params.id);
+    if (target && !isNotificationVisibleToUser(target, user)) {
+      return res.status(403).json({ success: false, message: "Forbidden: Notification belongs to another user." });
+    }
+    await notificationRepository.deleteById(req.params.id);
+    return res.status(200).json({ success: true });
+  } catch (error) {
+    console.error("[NotificationController] Delete error:", error);
+    return res.status(500).json({
+      success: false,
+      message: error?.message || "Failed to delete notification."
+    });
+  }
 });
 
 // backend/controllers/FiscalYearController.ts
@@ -10446,6 +10784,30 @@ async function initPostgresDatabase() {
     );
     CREATE INDEX IF NOT EXISTS idx_stored_files_org ON apmams.stored_files(org_id);
     CREATE INDEX IF NOT EXISTS idx_stored_files_activity ON apmams.stored_files(activity_id);
+
+    CREATE TABLE IF NOT EXISTS apmams.notifications (
+      notification_id varchar(128) PRIMARY KEY,
+      target_org_id varchar(128) NOT NULL DEFAULT '',
+      target_role varchar(64),
+      user_id varchar(128),
+      activity_id varchar(128),
+      activity_title text,
+      type varchar(32) NOT NULL DEFAULT 'info',
+      title text NOT NULL,
+      message text NOT NULL,
+      actor_name text,
+      actor_role varchar(64),
+      stage_name text,
+      is_read boolean NOT NULL DEFAULT false,
+      read_by_users jsonb NOT NULL DEFAULT '[]'::jsonb,
+      email_id text,
+      gmail_compose_url text,
+      delivery_status varchar(32),
+      created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS idx_notifications_org_created ON apmams.notifications(target_org_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_notifications_user_created ON apmams.notifications(user_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_notifications_created_at ON apmams.notifications(created_at DESC);
   `;
   await executeRawSql(ddl);
   try {

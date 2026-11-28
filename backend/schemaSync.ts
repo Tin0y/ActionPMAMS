@@ -272,6 +272,30 @@ export async function initPostgresDatabase(): Promise<void> {
     );
     CREATE INDEX IF NOT EXISTS idx_stored_files_org ON apmams.stored_files(org_id);
     CREATE INDEX IF NOT EXISTS idx_stored_files_activity ON apmams.stored_files(activity_id);
+
+    CREATE TABLE IF NOT EXISTS apmams.notifications (
+      notification_id varchar(128) PRIMARY KEY,
+      target_org_id varchar(128) NOT NULL DEFAULT '',
+      target_role varchar(64),
+      user_id varchar(128),
+      activity_id varchar(128),
+      activity_title text,
+      type varchar(32) NOT NULL DEFAULT 'info',
+      title text NOT NULL,
+      message text NOT NULL,
+      actor_name text,
+      actor_role varchar(64),
+      stage_name text,
+      is_read boolean NOT NULL DEFAULT false,
+      read_by_users jsonb NOT NULL DEFAULT '[]'::jsonb,
+      email_id text,
+      gmail_compose_url text,
+      delivery_status varchar(32),
+      created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS idx_notifications_org_created ON apmams.notifications(target_org_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_notifications_user_created ON apmams.notifications(user_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_notifications_created_at ON apmams.notifications(created_at DESC);
   `;
 
   await executeRawSql(ddl);

@@ -257,6 +257,60 @@ class NotificationService {
   }
 
   /**
+   * Persists newly generated notifications to the PostgreSQL backend so other
+   * accounts, devices, and browsers receive them.
+   */
+  public async persistNotificationsToBackend(items: AppNotification[]): Promise<void> {
+    if (typeof window === 'undefined' || !Array.isArray(items) || items.length === 0) return;
+    try {
+      await fetch('/api/notifications', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ notifications: items })
+      });
+    } catch (err) {
+      console.warn('[NotificationService] Failed to persist notifications to backend:', err);
+    }
+  }
+
+  /**
+   * Fetches authorized notifications for the signed-in user from PostgreSQL
+   * and updates local storage + UI listeners.
+   */
+  public async syncNotificationsWithBackend(): Promise<AppNotification[]> {
+    if (typeof window === 'undefined') return [];
+    try {
+      const response = await fetch('/api/notifications', {
+        method: 'GET',
+        credentials: 'include'
+      });
+      if (!response.ok) return [];
+      const json = await response.json();
+      if (!json?.success || !Array.isArray(json.notifications)) return [];
+
+      const serverList: AppNotification[] = json.notifications;
+      const serverIds = new Set(serverList.map((n) => n.id));
+      const now = Date.now();
+      const localList = this.readStorage<AppNotification>(LS_NOTIFICATIONS_KEY, []);
+      const recentInFlight = localList.filter((n) => {
+        if (serverIds.has(n.id) || n.id.startsWith('seed-')) return false;
+        const ts = Date.parse(n.timestamp || '');
+        return !Number.isNaN(ts) && now - ts < 15000;
+      });
+
+      const merged = [...recentInFlight, ...serverList].sort(
+        (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
+      );
+      this.writeStorage(LS_NOTIFICATIONS_KEY, merged);
+      return merged;
+    } catch (err) {
+      console.warn('[NotificationService] Failed to sync notifications from backend:', err);
+      return [];
+    }
+  }
+
+  /**
    * Generate Gmail web compose URL for quick opening
    */
   public getGmailComposeUrl(email: SentEmail): string {
@@ -439,6 +493,12 @@ class NotificationService {
     const all = this.readStorage<AppNotification>(LS_NOTIFICATIONS_KEY, SEED_NOTIFICATIONS);
     const updated = all.map((n) => (n.id === id ? { ...n, isRead: true } : n));
     this.writeStorage(LS_NOTIFICATIONS_KEY, updated);
+    if (typeof window !== 'undefined' && id) {
+      void fetch(`/api/notifications/${encodeURIComponent(id)}/read`, {
+        method: 'PATCH',
+        credentials: 'include'
+      }).catch(() => {});
+    }
   }
 
   public markAllNotificationsAsRead(currentUser?: UserAccount | null): void {
@@ -447,18 +507,30 @@ class NotificationService {
     if (!currentUser || role === 'ROLE_ADMIN' || role === 'System Administrator') {
       const updated = all.map((n) => ({ ...n, isRead: true }));
       this.writeStorage(LS_NOTIFICATIONS_KEY, updated);
-      return;
+    } else {
+      const userNotifs = this.getNotifications(currentUser);
+      const userNotifIds = new Set(userNotifs.map((n) => n.id));
+      const updated = all.map((n) => (userNotifIds.has(n.id) ? { ...n, isRead: true } : n));
+      this.writeStorage(LS_NOTIFICATIONS_KEY, updated);
     }
-    const userNotifs = this.getNotifications(currentUser);
-    const userNotifIds = new Set(userNotifs.map((n) => n.id));
-    const updated = all.map((n) => (userNotifIds.has(n.id) ? { ...n, isRead: true } : n));
-    this.writeStorage(LS_NOTIFICATIONS_KEY, updated);
+    if (typeof window !== 'undefined') {
+      void fetch('/api/notifications/read-all', {
+        method: 'POST',
+        credentials: 'include'
+      }).catch(() => {});
+    }
   }
 
   public deleteNotification(id: string): void {
     const all = this.readStorage<AppNotification>(LS_NOTIFICATIONS_KEY, SEED_NOTIFICATIONS);
     const updated = all.filter((n) => n.id !== id);
     this.writeStorage(LS_NOTIFICATIONS_KEY, updated);
+    if (typeof window !== 'undefined' && id) {
+      void fetch(`/api/notifications/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        credentials: 'include'
+      }).catch(() => {});
+    }
   }
 
   public getEmails(currentUser?: UserAccount | null): SentEmail[] {
@@ -589,6 +661,7 @@ class NotificationService {
     // Persist and broadcast
     const notifications = this.readStorage<AppNotification>(LS_NOTIFICATIONS_KEY, SEED_NOTIFICATIONS);
     this.writeStorage(LS_NOTIFICATIONS_KEY, [orgNotification, approverNotification, ...notifications]);
+    void this.persistNotificationsToBackend([orgNotification, approverNotification]);
 
     const emails = this.readStorage<SentEmail>(LS_EMAILS_KEY, SEED_EMAILS);
     this.writeStorage(LS_EMAILS_KEY, [newEmail, ...emails]);
@@ -896,6 +969,7 @@ class NotificationService {
     // Save notifications & emails
     const notifications = this.readStorage<AppNotification>(LS_NOTIFICATIONS_KEY, SEED_NOTIFICATIONS);
     this.writeStorage(LS_NOTIFICATIONS_KEY, [...notificationsToSave, ...notifications]);
+    void this.persistNotificationsToBackend(notificationsToSave);
 
     const emails = this.readStorage<SentEmail>(LS_EMAILS_KEY, SEED_EMAILS);
     this.writeStorage(LS_EMAILS_KEY, [...emailsToSave, ...emails]);
@@ -1008,6 +1082,7 @@ class NotificationService {
 
     const notifications = this.readStorage<AppNotification>(LS_NOTIFICATIONS_KEY, SEED_NOTIFICATIONS);
     this.writeStorage(LS_NOTIFICATIONS_KEY, [approverNotification, orgNotification, ...notifications]);
+    void this.persistNotificationsToBackend([approverNotification, orgNotification]);
 
     const emails = this.readStorage<SentEmail>(LS_EMAILS_KEY, SEED_EMAILS);
     this.writeStorage(LS_EMAILS_KEY, [newEmail, ...emails]);
@@ -1089,6 +1164,7 @@ class NotificationService {
 
     const notifications = this.readStorage<AppNotification>(LS_NOTIFICATIONS_KEY, SEED_NOTIFICATIONS);
     this.writeStorage(LS_NOTIFICATIONS_KEY, [newNotification, ...notifications]);
+    void this.persistNotificationsToBackend([newNotification]);
 
     const emails = this.readStorage<SentEmail>(LS_EMAILS_KEY, SEED_EMAILS);
     this.writeStorage(LS_EMAILS_KEY, [newEmail, ...emails]);
@@ -1146,6 +1222,7 @@ class NotificationService {
 
     const existing = this.readStorage<AppNotification>(LS_NOTIFICATIONS_KEY, SEED_NOTIFICATIONS);
     this.writeStorage(LS_NOTIFICATIONS_KEY, [...createdNotifications, ...existing]);
+    void this.persistNotificationsToBackend(createdNotifications);
 
     for (const notif of createdNotifications) {
       this.handleIncomingRealtimeNotification(notif, true);
