@@ -506,19 +506,20 @@ export async function changeCurrentUserPassword(
 
 export async function logoutSession(): Promise<void> {
   try {
-    await fetch('/api/auth/logout', {
-      method: 'POST',
-      credentials: 'include'
-    });
-  } catch {
-    // ignore network error on logout
-  }
-  try {
     localStorage.removeItem('msun_active_user_id');
     localStorage.removeItem('msun_user_accounts');
     localStorage.removeItem('msun_active_session_user');
   } catch {
     // ignore storage error
+  }
+  try {
+    await fetch('/api/auth/logout', {
+      method: 'POST',
+      credentials: 'include',
+      keepalive: true
+    });
+  } catch {
+    // ignore network error on logout
   }
 }
 

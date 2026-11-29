@@ -1548,24 +1548,18 @@ const handleLogout = async () => {
   isLogoutPromptOpen.value = false;
   stopNotificationPolling();
   notificationService.disconnectStream();
-  await logoutSession();
   authenticatedUser.value = null;
+  isLandingPageOpen.value = true;
   try {
-    const raw = localStorage.getItem('msun_user_accounts');
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        userAccounts.value = parsed.map(sanitizeUserAccount);
-      }
-    }
-  } catch {}
-  try {
+    localStorage.removeItem('msun_active_session_user');
+    localStorage.removeItem('msun_active_user_id');
+    localStorage.removeItem('msun_user_accounts');
     localStorage.removeItem('msun_action_plan_activities');
-  } catch (e) {
+  } catch {
     // ignore
   }
-  isLandingPageOpen.value = true;
   addToast('Logged Out', 'You have been safely signed out and returned to the landing page.', 'info');
+  await logoutSession();
 };
 
 // Logout confirmation prompt state when clicking browser back button after signing in
