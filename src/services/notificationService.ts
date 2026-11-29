@@ -216,11 +216,32 @@ class NotificationService {
     }
   }
 
+  private getLiveUserAccounts(): UserAccount[] {
+    try {
+      if (typeof window !== 'undefined') {
+        const raw = localStorage.getItem('msun_user_accounts');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            return parsed;
+          }
+        }
+      }
+    } catch {}
+    return INITIAL_USER_ACCOUNTS;
+  }
+
   /**
    * Dispatches an external notification via the backend Gmail service
    */
-  public async dispatchExternalGmail(emailData: SentEmail): Promise<void> {
+  public async dispatchExternalGmail(
+    emailData: SentEmail,
+    eventType: 'APPROVAL' | 'SUBMISSION' | 'DEFERRAL' | 'SYSTEM' = 'APPROVAL'
+  ): Promise<void> {
     if (typeof window === 'undefined' || !window.location?.origin) return;
+    const systemUrl = emailData.activityId
+      ? `${window.location.origin}/?activityId=${encodeURIComponent(emailData.activityId)}`
+      : window.location.origin;
     try {
       const response = await fetch('/api/notifications/send-email', {
         method: 'POST',
@@ -239,7 +260,8 @@ class NotificationService {
           actorRole: emailData.approverRole || 'Designated Signatory',
           remarks: emailData.remarks,
           statusBadge: emailData.statusBadge || 'Approved',
-          eventType: 'APPROVAL'
+          eventType,
+          systemUrl
         })
       });
 
@@ -576,15 +598,17 @@ class NotificationService {
   }): { orgNotification: AppNotification; approverNotification: AppNotification; email: SentEmail } {
     const { activity, submitter } = params;
 
+    const liveAccounts = this.getLiveUserAccounts();
+
     // 1. Resolve first-line approver (Adviser)
-    const orgAdviser = INITIAL_USER_ACCOUNTS.find(
+    const orgAdviser = liveAccounts.find(
       (u) => u.orgId?.toUpperCase() === activity.orgId.toUpperCase() && (u.role === 'ROLE_ADVISER' || u.role.includes('Adviser'))
     );
     const approverName = orgAdviser?.name || `${activity.orgId} Faculty Adviser`;
     const approverEmail = orgAdviser?.email || `${activity.orgId.toLowerCase()}.adviser@msunaawan.edu.ph`;
 
     // 2. Resolve organization recipient
-    const orgOfficer = INITIAL_USER_ACCOUNTS.find(
+    const orgOfficer = liveAccounts.find(
       (u) => u.orgId?.toUpperCase() === activity.orgId.toUpperCase() && u.role === 'ROLE_ORGANIZATION'
     );
     const orgEmail = submitter.email || orgOfficer?.email || `${activity.orgId.toLowerCase()}.org@msunaawan.edu.ph`;
@@ -669,7 +693,7 @@ class NotificationService {
     this.writeStorage(LS_EMAILS_KEY, [newEmail, ...emails]);
 
     // Dispatch external Gmail via backend
-    this.dispatchExternalGmail(newEmail);
+    this.dispatchExternalGmail(newEmail, 'SUBMISSION');
 
     // Broadcast in real-time
     this.handleIncomingRealtimeNotification(orgNotification, true);
@@ -691,18 +715,7 @@ class NotificationService {
       ['CBIT', 'CELS', 'CESS', 'CMFS'].includes(activity.orgId?.toUpperCase())
     );
 
-    let accounts = INITIAL_USER_ACCOUNTS;
-    try {
-      if (typeof window !== 'undefined') {
-        const raw = localStorage.getItem('msun_user_accounts');
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            accounts = parsed;
-          }
-        }
-      }
-    } catch {}
+    const accounts = this.getLiveUserAccounts();
 
     if (isCollegeOrg) {
       // 7-Stage College Workflow
@@ -838,7 +851,7 @@ class NotificationService {
     const { activity, approver, stageName, isFinal, remarks } = params;
 
     // 1. Find destination email for the activity's organization
-    const orgUser = INITIAL_USER_ACCOUNTS.find(
+    const orgUser = this.getLiveUserAccounts().find(
       (u) => u.orgId?.toUpperCase() === activity.orgId.toUpperCase() && u.role === 'ROLE_ORGANIZATION'
     );
     const orgEmail = orgUser?.email || `${activity.orgId.toLowerCase()}.org@msunaawan.edu.ph`;
@@ -978,7 +991,10 @@ class NotificationService {
 
     // Dispatch external Gmails
     for (const email of emailsToSave) {
-      this.dispatchExternalGmail(email);
+      this.dispatchExternalGmail(
+        email,
+        email.statusBadge?.includes('Awaiting') ? 'SUBMISSION' : 'APPROVAL'
+      );
     }
 
     // Broadcast in real-time
@@ -1005,7 +1021,7 @@ class NotificationService {
       ['CBIT', 'CELS', 'CESS', 'CMFS'].includes(activity.orgId?.toUpperCase())
     );
 
-    const orgAdviser = INITIAL_USER_ACCOUNTS.find(
+    const orgAdviser = this.getLiveUserAccounts().find(
       (u) => u.orgId?.toUpperCase() === activity.orgId.toUpperCase() && (u.role === 'ROLE_ADVISER' || u.roles?.includes('ROLE_ADVISER'))
     );
     const approverName = orgAdviser?.name || `${activity.orgId} Faculty Adviser`;
@@ -1090,7 +1106,7 @@ class NotificationService {
     this.writeStorage(LS_EMAILS_KEY, [newEmail, ...emails]);
 
     // Dispatch automated email to the Adviser
-    this.dispatchExternalGmail(newEmail);
+    this.dispatchExternalGmail(newEmail, 'SUBMISSION');
 
     this.handleIncomingRealtimeNotification(orgNotification, true);
     this.handleIncomingRealtimeNotification(approverNotification, true);
@@ -1109,7 +1125,7 @@ class NotificationService {
   }): { notification: AppNotification; email: SentEmail } {
     const { activity, actor, reason, stageId } = params;
 
-    const orgUser = INITIAL_USER_ACCOUNTS.find(
+    const orgUser = this.getLiveUserAccounts().find(
       (u) => u.orgId?.toUpperCase() === activity.orgId.toUpperCase() && u.role === 'ROLE_ORGANIZATION'
     );
     const toEmail = orgUser?.email || `${activity.orgId.toLowerCase()}.org@msunaawan.edu.ph`;
@@ -1171,7 +1187,7 @@ class NotificationService {
     const emails = this.readStorage<SentEmail>(LS_EMAILS_KEY, SEED_EMAILS);
     this.writeStorage(LS_EMAILS_KEY, [newEmail, ...emails]);
 
-    this.dispatchExternalGmail(newEmail);
+    this.dispatchExternalGmail(newEmail, 'DEFERRAL');
     this.handleIncomingRealtimeNotification(newNotification, true);
 
     return { notification: newNotification, email: newEmail };
@@ -1194,12 +1210,45 @@ class NotificationService {
     const actorName = submitter?.name || `${activity.orgId} Leadership`;
     const actorRole = submitter ? formatUserRole(submitter) : 'Organization Officer';
 
+    const liveAccounts = this.getLiveUserAccounts();
+    const createdEmails: SentEmail[] = [];
+
     for (const tag of rawTags) {
       const targetOrgId = resolveTaggedOrgId(tag);
       if (!targetOrgId || isSameOrg(targetOrgId, activity.orgId)) continue;
       const key = targetOrgId.toUpperCase();
       if (seenOrgs.has(key)) continue;
       seenOrgs.add(key);
+
+      const taggedOrgUser = liveAccounts.find(
+        (u) => u.orgId?.toUpperCase() === key && u.role === 'ROLE_ORGANIZATION'
+      );
+      const emailId = `email-tag-${Date.now()}-${key}-${Math.random().toString(36).substring(2, 6)}`;
+      const toEmail = taggedOrgUser?.email || `${targetOrgId.toLowerCase()}.org@msunaawan.edu.ph`;
+      const toName = taggedOrgUser?.name || `${targetOrgId} Leadership`;
+
+      const tagEmail: SentEmail = {
+        id: emailId,
+        toEmail,
+        toName,
+        fromEmail: 'no-reply-actionplan@msunaawan.edu.ph',
+        fromName: `MSU at Naawan — ${activity.orgId}`,
+        subject: `[MSUN ACTION PLAN] Tagged in Event / DAD — ${activity.title}`,
+        previewText: `${activity.orgId} tagged ${targetOrgId} in "${activity.title}". Click the link below to open and view its Detailed Activity Design (DAD).`,
+        activityId: activity.id,
+        activityTitle: activity.title,
+        stageName: activity.approvalStage || 'Activity Design (DAD)',
+        approverName: actorName,
+        approverRole: actorRole,
+        remarks: `Tagged organization notice for ${targetOrgId}.`,
+        timestamp: new Date().toISOString(),
+        isRead: false,
+        statusBadge: 'Tagged in DAD',
+        deliveryMethod: 'GMAIL_SMTP',
+        deliveryStatus: 'DELIVERED'
+      };
+      tagEmail.gmailComposeUrl = this.getGmailComposeUrl(tagEmail);
+      createdEmails.push(tagEmail);
 
       const notif: AppNotification = {
         id: `notif-tag-${Date.now()}-${key}-${Math.random().toString(36).substring(2, 6)}`,
@@ -1215,6 +1264,8 @@ class NotificationService {
         stageName: activity.approvalStage || 'Activity Design (DAD)',
         timestamp: new Date().toISOString(),
         isRead: false,
+        emailId,
+        gmailComposeUrl: tagEmail.gmailComposeUrl,
         deliveryStatus: 'DELIVERED'
       };
       createdNotifications.push(notif);
@@ -1225,6 +1276,14 @@ class NotificationService {
     const existing = this.readStorage<AppNotification>(LS_NOTIFICATIONS_KEY, SEED_NOTIFICATIONS);
     this.writeStorage(LS_NOTIFICATIONS_KEY, [...createdNotifications, ...existing]);
     void this.persistNotificationsToBackend(createdNotifications);
+
+    if (createdEmails.length > 0) {
+      const existingEmails = this.readStorage<SentEmail>(LS_EMAILS_KEY, SEED_EMAILS);
+      this.writeStorage(LS_EMAILS_KEY, [...createdEmails, ...existingEmails]);
+      for (const email of createdEmails) {
+        this.dispatchExternalGmail(email, 'SYSTEM');
+      }
+    }
 
     for (const notif of createdNotifications) {
       this.handleIncomingRealtimeNotification(notif, true);

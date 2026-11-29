@@ -510,6 +510,21 @@ const handleReferToActivityFromEmail = (activityId: string) => {
   addToast('Referred from Email 🚀', `Successfully directed from official email to activity record ${activityId}.`, 'success');
 };
 
+const openDeepLinkedActivityIfPresent = () => {
+  if (typeof window === 'undefined' || !currentUser.value) return;
+  try {
+    const url = new URL(window.location.href);
+    const activityId = url.searchParams.get('activityId');
+    if (!activityId) return;
+    const target = activities.value.find(a => a.id === activityId);
+    if (target) {
+      handleOpenActivityFromNotification(activityId);
+      url.searchParams.delete('activityId');
+      window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+    }
+  } catch {}
+};
+
 const handleSimulateApprovalEmail = () => {
   if (!currentUser.value) return;
   const sampleActivity = activities.value.find(a => a.orgId === currentUser.value?.orgId) || activities.value[0];
@@ -608,6 +623,7 @@ onMounted(async () => {
       syncOptionsWithBackend(),
       notificationService.syncNotificationsWithBackend()
     ]);
+    openDeepLinkedActivityIfPresent();
     if (isAdmin && userAccounts.value.length === 0) {
       const serverUsers = await fetchSanitizedUsersFromApi();
       if (serverUsers && serverUsers.length > 0) {
@@ -1400,6 +1416,7 @@ const handleContinueAsUser = async (account: UserAccount) => {
     syncOptionsWithBackend(),
     notificationService.syncNotificationsWithBackend()
   ]);
+  openDeepLinkedActivityIfPresent();
 
   try {
     const rawOrgs = localStorage.getItem('msun_student_organizations');
