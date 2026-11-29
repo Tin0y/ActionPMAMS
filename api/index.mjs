@@ -8260,8 +8260,12 @@ function orgBelongsToCollege(targetOrgId, collegeId) {
 function isNotificationVisibleToUser(notif, user) {
   const role = (user.activeRole || user.role || "").trim();
   const upperRole = role.toUpperCase();
+  const isTaggedNotification = notif.id.startsWith("notif-tag-") || (notif.title || "").includes("Tagged in Event");
   if (upperRole === "ROLE_ADMIN" || upperRole === "SYSTEM ADMINISTRATOR") {
-    return true;
+    return !isTaggedNotification;
+  }
+  if (isTaggedNotification && (upperRole === "ROLE_ADVISER" || upperRole.includes("ADVISER") || upperRole === "ROLE_DEAN" || upperRole.includes("DEAN") || upperRole === "ROLE_OSD" || upperRole.includes("OSD") || upperRole.includes("STUDENT DEVELOPMENT") || upperRole === "ROLE_OVCSAS" || upperRole.includes("OVCSAS") || upperRole.includes("VICE CHANCELLOR"))) {
+    return false;
   }
   if (notif.userId && notif.userId === user.id) {
     return true;

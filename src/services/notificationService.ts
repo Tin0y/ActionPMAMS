@@ -340,9 +340,11 @@ class NotificationService {
     const role = (currentUser.activeRole || currentUser.role || '').trim();
     const isAdmin = role === 'ROLE_ADMIN' || role === 'System Administrator';
 
-    // 1. System Administrator: Full platform audit visibility
+    // 1. System Administrator: Full platform audit visibility (excluding org-only tag alerts)
     if (isAdmin) {
-      return all;
+      return all.filter(
+        (n) => !n.id.startsWith('notif-tag-') && !(n.title || '').includes('Tagged in Event')
+      );
     }
 
     const userId = currentUser.id;
