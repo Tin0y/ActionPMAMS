@@ -547,6 +547,24 @@ const handleResize = () => {
   }
 };
 
+let notificationSyncTimer: ReturnType<typeof setInterval> | null = null;
+
+const startNotificationPolling = () => {
+  if (notificationSyncTimer !== null) return;
+  notificationSyncTimer = setInterval(() => {
+    if (currentUser.value && (typeof document === 'undefined' || document.visibilityState !== 'hidden')) {
+      void notificationService.syncNotificationsWithBackend();
+    }
+  }, 30000);
+};
+
+const stopNotificationPolling = () => {
+  if (notificationSyncTimer !== null) {
+    clearInterval(notificationSyncTimer);
+    notificationSyncTimer = null;
+  }
+};
+
 onMounted(async () => {
   // 1. Validate server-side HttpOnly session cookie first
   let sessionUser: UserAccount | null = null;
@@ -645,24 +663,6 @@ const handleRealtimeAlert = (e: Event) => {
     const role = currentUser.value.activeRole || currentUser.value.role;
     const isAdmin = role === 'ROLE_ADMIN' || role === 'System Administrator';
     syncFromBackendApi(isAdmin).catch(() => {});
-  }
-};
-
-let notificationSyncTimer: ReturnType<typeof setInterval> | null = null;
-
-const startNotificationPolling = () => {
-  if (notificationSyncTimer !== null) return;
-  notificationSyncTimer = setInterval(() => {
-    if (currentUser.value && (typeof document === 'undefined' || document.visibilityState !== 'hidden')) {
-      void notificationService.syncNotificationsWithBackend();
-    }
-  }, 30000);
-};
-
-const stopNotificationPolling = () => {
-  if (notificationSyncTimer !== null) {
-    clearInterval(notificationSyncTimer);
-    notificationSyncTimer = null;
   }
 };
 
