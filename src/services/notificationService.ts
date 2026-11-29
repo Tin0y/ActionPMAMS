@@ -922,7 +922,17 @@ class NotificationService {
     orgNotification.gmailComposeUrl = orgEmailRecord.gmailComposeUrl;
 
     const notificationsToSave = [orgNotification];
-    const emailsToSave = [orgEmailRecord];
+    const emailsToSave: Array<{
+      email: SentEmail;
+      eventType: 'APPROVAL' | 'SUBMISSION';
+      target: { targetOrgId?: string; targetRole?: string };
+    }> = [
+      {
+        email: orgEmailRecord,
+        eventType: 'APPROVAL',
+        target: { targetOrgId: activity.orgId, targetRole: 'ROLE_ORGANIZATION' }
+      }
+    ];
 
     // 2. If NOT final, find the NEXT APPROVER and automatically send them an email & notification!
     if (!isFinal) {
@@ -982,7 +992,18 @@ class NotificationService {
           nextNotification.gmailComposeUrl = nextEmailRecord.gmailComposeUrl;
 
           notificationsToSave.unshift(nextNotification);
-          emailsToSave.unshift(nextEmailRecord);
+          const nextRole = nextRecipient.user.role;
+          const nextTargetOrg =
+            nextRole === 'ROLE_ADVISER'
+              ? activity.orgId
+              : nextRole === 'ROLE_DEAN'
+                ? (nextRecipient.user.collegeId || nextRecipient.user.orgId || undefined)
+                : undefined;
+          emailsToSave.unshift({
+            email: nextEmailRecord,
+            eventType: 'SUBMISSION',
+            target: { targetOrgId: nextTargetOrg, targetRole: nextRole }
+          });
         }
       }
     }
@@ -993,14 +1014,11 @@ class NotificationService {
     void this.persistNotificationsToBackend(notificationsToSave);
 
     const emails = this.readStorage<SentEmail>(LS_EMAILS_KEY, SEED_EMAILS);
-    this.writeStorage(LS_EMAILS_KEY, [...emailsToSave, ...emails]);
+    this.writeStorage(LS_EMAILS_KEY, [...emailsToSave.map((item) => item.email), ...emails]);
 
     // Dispatch external Gmails
-    for (const email of emailsToSave) {
-      this.dispatchExternalGmail(
-        email,
-        email.statusBadge?.includes('Awaiting') ? 'SUBMISSION' : 'APPROVAL'
-      );
+    for (const item of emailsToSave) {
+      this.dispatchExternalGmail(item.email, item.eventType, item.target);
     }
 
     // Broadcast in real-time
