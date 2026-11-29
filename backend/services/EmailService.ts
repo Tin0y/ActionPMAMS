@@ -118,8 +118,20 @@ class EmailService {
       remarks,
       statusBadge = 'Update',
       eventType = 'APPROVAL',
-      systemUrl = 'http://localhost:3000'
+      systemUrl: rawSystemUrl
     } = options;
+
+    const envAppUrl =
+      process.env.APP_URL ||
+      (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : '') ||
+      (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : '');
+    const resolvedBaseUrl = (envAppUrl || 'http://localhost:3000').replace(/\/+$/, '');
+    const systemUrl =
+      rawSystemUrl && !rawSystemUrl.includes('localhost')
+        ? rawSystemUrl
+        : rawSystemUrl && envAppUrl
+          ? rawSystemUrl.replace(/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i, resolvedBaseUrl)
+          : rawSystemUrl || (activityId ? `${resolvedBaseUrl}/?activityId=${encodeURIComponent(activityId)}` : resolvedBaseUrl);
 
     const fromSender = process.env.SMTP_FROM || process.env.GMAIL_USER || process.env.SMTP_USER || 'no-reply-actionplan@msunaawan.edu.ph';
     const senderDisplayName = options.fromName || `MSU at Naawan — ${actorRole}`;
@@ -222,7 +234,7 @@ class EmailService {
       </div>` : ''}
 
       <div style="text-align: center; margin: 24px 0 10px;">
-        <a href="${systemUrl}" class="cta-btn">🚀 Open Activity in MSUN Action Plan System</a>
+        <a href="${systemUrl}" class="cta-btn">Open Activity in MSUN Action Plan System</a>
       </div>
     </div>
     <div class="footer">

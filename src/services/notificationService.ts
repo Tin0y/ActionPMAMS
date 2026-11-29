@@ -236,7 +236,8 @@ class NotificationService {
    */
   public async dispatchExternalGmail(
     emailData: SentEmail,
-    eventType: 'APPROVAL' | 'SUBMISSION' | 'DEFERRAL' | 'SYSTEM' = 'APPROVAL'
+    eventType: 'APPROVAL' | 'SUBMISSION' | 'DEFERRAL' | 'SYSTEM' = 'APPROVAL',
+    target?: { targetOrgId?: string; targetRole?: string }
   ): Promise<void> {
     if (typeof window === 'undefined' || !window.location?.origin) return;
     const systemUrl = emailData.activityId
@@ -261,7 +262,9 @@ class NotificationService {
           remarks: emailData.remarks,
           statusBadge: emailData.statusBadge || 'Approved',
           eventType,
-          systemUrl
+          systemUrl,
+          targetOrgId: target?.targetOrgId,
+          targetRole: target?.targetRole
         })
       });
 
@@ -693,7 +696,10 @@ class NotificationService {
     this.writeStorage(LS_EMAILS_KEY, [newEmail, ...emails]);
 
     // Dispatch external Gmail via backend
-    this.dispatchExternalGmail(newEmail, 'SUBMISSION');
+    this.dispatchExternalGmail(newEmail, 'SUBMISSION', {
+      targetOrgId: activity.orgId,
+      targetRole: 'ROLE_ADVISER'
+    });
 
     // Broadcast in real-time
     this.handleIncomingRealtimeNotification(orgNotification, true);
@@ -1106,7 +1112,10 @@ class NotificationService {
     this.writeStorage(LS_EMAILS_KEY, [newEmail, ...emails]);
 
     // Dispatch automated email to the Adviser
-    this.dispatchExternalGmail(newEmail, 'SUBMISSION');
+    this.dispatchExternalGmail(newEmail, 'SUBMISSION', {
+      targetOrgId: activity.orgId,
+      targetRole: 'ROLE_ADVISER'
+    });
 
     this.handleIncomingRealtimeNotification(orgNotification, true);
     this.handleIncomingRealtimeNotification(approverNotification, true);
@@ -1187,7 +1196,10 @@ class NotificationService {
     const emails = this.readStorage<SentEmail>(LS_EMAILS_KEY, SEED_EMAILS);
     this.writeStorage(LS_EMAILS_KEY, [newEmail, ...emails]);
 
-    this.dispatchExternalGmail(newEmail, 'DEFERRAL');
+    this.dispatchExternalGmail(newEmail, 'DEFERRAL', {
+      targetOrgId: activity.orgId,
+      targetRole: 'ROLE_ORGANIZATION'
+    });
     this.handleIncomingRealtimeNotification(newNotification, true);
 
     return { notification: newNotification, email: newEmail };
@@ -1211,7 +1223,7 @@ class NotificationService {
     const actorRole = submitter ? formatUserRole(submitter) : 'Organization Officer';
 
     const liveAccounts = this.getLiveUserAccounts();
-    const createdEmails: SentEmail[] = [];
+    const createdEmails: Array<{ email: SentEmail; targetOrgId: string }> = [];
 
     for (const tag of rawTags) {
       const targetOrgId = resolveTaggedOrgId(tag);
@@ -1248,7 +1260,7 @@ class NotificationService {
         deliveryStatus: 'DELIVERED'
       };
       tagEmail.gmailComposeUrl = this.getGmailComposeUrl(tagEmail);
-      createdEmails.push(tagEmail);
+      createdEmails.push({ email: tagEmail, targetOrgId });
 
       const notif: AppNotification = {
         id: `notif-tag-${Date.now()}-${key}-${Math.random().toString(36).substring(2, 6)}`,
@@ -1279,9 +1291,12 @@ class NotificationService {
 
     if (createdEmails.length > 0) {
       const existingEmails = this.readStorage<SentEmail>(LS_EMAILS_KEY, SEED_EMAILS);
-      this.writeStorage(LS_EMAILS_KEY, [...createdEmails, ...existingEmails]);
-      for (const email of createdEmails) {
-        this.dispatchExternalGmail(email, 'SYSTEM');
+      this.writeStorage(LS_EMAILS_KEY, [...createdEmails.map((e) => e.email), ...existingEmails]);
+      for (const item of createdEmails) {
+        this.dispatchExternalGmail(item.email, 'SYSTEM', {
+          targetOrgId: item.targetOrgId,
+          targetRole: 'ROLE_ORGANIZATION'
+        });
       }
     }
 

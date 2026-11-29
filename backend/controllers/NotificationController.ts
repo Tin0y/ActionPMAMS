@@ -1,5 +1,6 @@
 import { Router, Response } from 'express';
 import { emailService, EmailDispatchOptions } from '../services/EmailService';
+import { query, sqlText } from '../database';
 import {
   AuthenticatedRequest,
   requireAdmin,
@@ -110,21 +111,64 @@ notificationController.post('/send-email', async (req: AuthenticatedRequest, res
   if (rejectImpersonationAttempt(req, res)) return;
 
   try {
-    const payload = req.body as EmailDispatchOptions;
+    const payload = req.body as EmailDispatchOptions & { targetOrgId?: string; targetRole?: string };
 
-    if (!payload.toEmail || !payload.subject || !payload.activityTitle) {
+    if ((!payload.toEmail && !payload.targetOrgId && !payload.targetRole) || !payload.subject || !payload.activityTitle) {
       return res.status(400).json({
         success: false,
-        message: 'toEmail, subject, and activityTitle are required fields.'
+        message: 'toEmail (or targetOrgId/targetRole), subject, and activityTitle are required fields.'
       });
     }
 
-    const result = await emailService.sendEmailNotification(payload);
+    // Resolve live recipient emails from PostgreSQL when targetOrgId / targetRole is provided
+    const recipients: Array<{ email: string; name: string }> = [];
+    const seenEmails = new Set<string>();
+
+    if (payload.targetOrgId || payload.targetRole) {
+      const conditions: string[] = ['COALESCE(is_active, true) = true', "COALESCE(email, '') <> ''"];
+      if (payload.targetOrgId && payload.targetOrgId.trim()) {
+        conditions.push(`UPPER(COALESCE(org_id_code, '')) = UPPER(${sqlText(payload.targetOrgId.trim())})`);
+      }
+      if (payload.targetRole && payload.targetRole.trim()) {
+        const cleanRole = payload.targetRole.trim().toUpperCase();
+        conditions.push(`(UPPER(COALESCE(role_code, '')) = ${sqlText(cleanRole)} OR UPPER(COALESCE(roles::text, '')) LIKE ${sqlText(`%${cleanRole}%`)})`);
+      }
+      try {
+        const dbUsers = await query<{ email: string; full_name: string }>(
+          `SELECT email, full_name FROM apmams.users WHERE ${conditions.join(' AND ')} LIMIT 10`
+        );
+        for (const u of dbUsers) {
+          const email = (u.email || '').trim();
+          const key = email.toLowerCase();
+          if (email && !seenEmails.has(key)) {
+            seenEmails.add(key);
+            recipients.push({ email, name: u.full_name || payload.toName || 'MSUN User' });
+          }
+        }
+      } catch (dbErr) {
+        console.warn('[NotificationController] DB recipient lookup fallback:', dbErr);
+      }
+    }
+
+    if (recipients.length === 0 && payload.toEmail) {
+      recipients.push({ email: payload.toEmail, name: payload.toName || 'MSUN User' });
+    }
+
+    const results = [];
+    for (const recipient of recipients) {
+      const r = await emailService.sendEmailNotification({
+        ...payload,
+        toEmail: recipient.email,
+        toName: recipient.name
+      });
+      results.push(r);
+    }
+    const result = results[0];
 
     return res.status(200).json({
       success: true,
-      message: result.method === 'GMAIL_SMTP' 
-        ? `Official email dispatched automatically via SMTP to ${payload.toEmail}`
+      message: result?.method === 'GMAIL_SMTP'
+        ? `Official email dispatched automatically via SMTP to ${recipients.map(r => r.email).join(', ')}`
         : `Email notification logged and queued. Direct compose link ready.`,
       data: result
     });

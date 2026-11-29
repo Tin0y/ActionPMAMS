@@ -7789,8 +7789,11 @@ var EmailService = class {
       remarks,
       statusBadge = "Update",
       eventType = "APPROVAL",
-      systemUrl = "http://localhost:3000"
+      systemUrl: rawSystemUrl
     } = options;
+    const envAppUrl = process.env.APP_URL || (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : "") || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "");
+    const resolvedBaseUrl = (envAppUrl || "http://localhost:3000").replace(/\/+$/, "");
+    const systemUrl = rawSystemUrl && !rawSystemUrl.includes("localhost") ? rawSystemUrl : rawSystemUrl && envAppUrl ? rawSystemUrl.replace(/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i, resolvedBaseUrl) : rawSystemUrl || (activityId ? `${resolvedBaseUrl}/?activityId=${encodeURIComponent(activityId)}` : resolvedBaseUrl);
     const fromSender = process.env.SMTP_FROM || process.env.GMAIL_USER || process.env.SMTP_USER || "no-reply-actionplan@msunaawan.edu.ph";
     const senderDisplayName = options.fromName || `MSU at Naawan \u2014 ${actorRole}`;
     const plainTextBody = [
@@ -7887,7 +7890,7 @@ var EmailService = class {
       </div>` : ""}
 
       <div style="text-align: center; margin: 24px 0 10px;">
-        <a href="${systemUrl}" class="cta-btn">\u{1F680} Open Activity in MSUN Action Plan System</a>
+        <a href="${systemUrl}" class="cta-btn">Open Activity in MSUN Action Plan System</a>
       </div>
     </div>
     <div class="footer">
@@ -7930,6 +7933,7 @@ var EmailService = class {
 var emailService = new EmailService();
 
 // backend/controllers/NotificationController.ts
+init_database();
 init_AuthService();
 
 // backend/repositories/NotificationRepository.ts
@@ -8142,16 +8146,55 @@ notificationController.post("/send-email", async (req, res) => {
   if (rejectImpersonationAttempt(req, res)) return;
   try {
     const payload = req.body;
-    if (!payload.toEmail || !payload.subject || !payload.activityTitle) {
+    if (!payload.toEmail && !payload.targetOrgId && !payload.targetRole || !payload.subject || !payload.activityTitle) {
       return res.status(400).json({
         success: false,
-        message: "toEmail, subject, and activityTitle are required fields."
+        message: "toEmail (or targetOrgId/targetRole), subject, and activityTitle are required fields."
       });
     }
-    const result = await emailService.sendEmailNotification(payload);
+    const recipients = [];
+    const seenEmails = /* @__PURE__ */ new Set();
+    if (payload.targetOrgId || payload.targetRole) {
+      const conditions = ["COALESCE(is_active, true) = true", "COALESCE(email, '') <> ''"];
+      if (payload.targetOrgId && payload.targetOrgId.trim()) {
+        conditions.push(`UPPER(COALESCE(org_id_code, '')) = UPPER(${sqlText(payload.targetOrgId.trim())})`);
+      }
+      if (payload.targetRole && payload.targetRole.trim()) {
+        const cleanRole = payload.targetRole.trim().toUpperCase();
+        conditions.push(`(UPPER(COALESCE(role_code, '')) = ${sqlText(cleanRole)} OR UPPER(COALESCE(roles::text, '')) LIKE ${sqlText(`%${cleanRole}%`)})`);
+      }
+      try {
+        const dbUsers = await query(
+          `SELECT email, full_name FROM apmams.users WHERE ${conditions.join(" AND ")} LIMIT 10`
+        );
+        for (const u of dbUsers) {
+          const email = (u.email || "").trim();
+          const key = email.toLowerCase();
+          if (email && !seenEmails.has(key)) {
+            seenEmails.add(key);
+            recipients.push({ email, name: u.full_name || payload.toName || "MSUN User" });
+          }
+        }
+      } catch (dbErr) {
+        console.warn("[NotificationController] DB recipient lookup fallback:", dbErr);
+      }
+    }
+    if (recipients.length === 0 && payload.toEmail) {
+      recipients.push({ email: payload.toEmail, name: payload.toName || "MSUN User" });
+    }
+    const results = [];
+    for (const recipient of recipients) {
+      const r = await emailService.sendEmailNotification({
+        ...payload,
+        toEmail: recipient.email,
+        toName: recipient.name
+      });
+      results.push(r);
+    }
+    const result = results[0];
     return res.status(200).json({
       success: true,
-      message: result.method === "GMAIL_SMTP" ? `Official email dispatched automatically via SMTP to ${payload.toEmail}` : `Email notification logged and queued. Direct compose link ready.`,
+      message: result?.method === "GMAIL_SMTP" ? `Official email dispatched automatically via SMTP to ${recipients.map((r) => r.email).join(", ")}` : `Email notification logged and queued. Direct compose link ready.`,
       data: result
     });
   } catch (error) {
