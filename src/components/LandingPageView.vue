@@ -680,7 +680,7 @@ const handleSignInAndStartPlanning = async () => {
             <span>Automatic Role Detection</span>
           </div>
           <h2 class="text-2xl sm:text-3xl font-black text-slate-900">
-            Sign In to APMMS
+            Sign In to APMAMS
           </h2>
           <p class="text-xs sm:text-sm text-slate-500 mt-1">
             Enter your ID number or username and password. The system will automatically detect your assigned role and open your dashboard.

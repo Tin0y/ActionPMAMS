@@ -8,12 +8,14 @@ import {
   BudgetItem, 
   VenueRequirementItem, 
   FacilityRequirementItem,
-  UserAccount
+  UserAccount,
+  Organization
 } from '../types';
 import { getOptionLabelsByCategory } from '../services/optionsService';
 import QuickAddOptionButton from './QuickAddOptionButton.vue';
 import { ORGANIZATIONS, isCollegeOrg } from '../data/initialData';
-import { isSameOrg } from '../utils/organizationUtils';
+import { isSameOrg, resolveActiveStudentOrganizations } from '../utils/organizationUtils';
+import { subscribeToOrganizations, type Unsubscribe } from '../services/db';
 import { 
   printDadDocument, 
   downloadDadAsPdf, 
@@ -132,11 +134,9 @@ const ALL_SDGS = [
 ];
 
 const isUnitCollegeDropdownOpen = ref(false);
-const isDepartmentDropdownOpen = ref(false);
 
 const closeAllDropdowns = () => {
   isUnitCollegeDropdownOpen.value = false;
-  isDepartmentDropdownOpen.value = false;
 };
 
 const form = ref<ActivityDesignForm>({
@@ -179,14 +179,32 @@ const form = ref<ActivityDesignForm>({
   isCompleted: false
 });
 
+const liveOrganizations = ref<Organization[]>(ORGANIZATIONS);
+const unsubOrgs: Unsubscribe = subscribeToOrganizations((orgs) => {
+  if (Array.isArray(orgs) && orgs.length > 0) {
+    liveOrganizations.value = orgs;
+  }
+});
+
 const taggedCollegeOptions = computed(() => {
   const existing = form.value.taggedColleges || [];
   const hostOrgId = props.activity?.orgId || '';
-  const orgAcronyms = ORGANIZATIONS
-    .map(o => o.acronym || o.id)
-    .filter(code => code && !['ADMIN', 'COLLEGE'].includes(code.toUpperCase()));
-  return Array.from(new Set([...orgAcronyms, ...dynamicColleges.value, ...existing]))
-    .filter(opt => !hostOrgId || !isSameOrg(opt, hostOrgId));
+  const activeOrgs = resolveActiveStudentOrganizations(liveOrganizations.value);
+  const dbCodes: string[] = [];
+  for (const org of activeOrgs) {
+    const code = (org.acronym || org.id || '').trim();
+    if (!code) continue;
+    if (!dbCodes.some((c) => isSameOrg(c, code))) {
+      dbCodes.push(code);
+    }
+  }
+  for (const tag of existing) {
+    const clean = (tag || '').trim();
+    if (clean && !dbCodes.some((c) => isSameOrg(c, clean))) {
+      dbCodes.push(clean);
+    }
+  }
+  return dbCodes.filter((opt) => !hostOrgId || !isSameOrg(opt, hostOrgId));
 });
 
 const draftKey = computed(() =>
@@ -488,6 +506,7 @@ watch(
 );
 
 onUnmounted(() => {
+  unsubOrgs();
   autosave.destroy();
 });
 
@@ -1098,7 +1117,7 @@ const handleSaveDraft = () => {
           <div v-if="currentStep === 1" class="space-y-5 animate-in fade-in duration-200 relative">
             <!-- Transparent backdrop when dropdown is open to close on outside click -->
             <div
-              v-if="isUnitCollegeDropdownOpen || isDepartmentDropdownOpen"
+              v-if="isUnitCollegeDropdownOpen"
               class="fixed inset-0 z-40"
               @click="closeAllDropdowns"
             ></div>
@@ -1181,7 +1200,7 @@ const handleSaveDraft = () => {
                   <button
                     type="button"
                     :disabled="isFormReadOnly"
-                    @click="isUnitCollegeDropdownOpen = !isUnitCollegeDropdownOpen; isDepartmentDropdownOpen = false"
+                    @click="isUnitCollegeDropdownOpen = !isUnitCollegeDropdownOpen"
                     class="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 disabled:opacity-50 transition-colors cursor-pointer"
                     title="Toggle Unit/College options"
                   >
@@ -1238,56 +1257,14 @@ const handleSaveDraft = () => {
 
               <!-- Department (Typable + Dropdown Selection) -->
               <div class="relative">
-                <label class="font-bold text-slate-700 mb-1 flex items-center justify-between">
-                  <span>Department *</span>
-                  <QuickAddOptionButton
-                    category="department"
-                    category-name="Department"
-                    :current-user="currentUser"
-                    @created="(opt) => form.department = opt.label"
-                    size="sm"
-                  />
-                </label>
-                <div class="relative">
-                  <input
-                    type="text"
-                    list="departmentList"
-                    v-model="form.department"
-                    :disabled="isFormReadOnly"
-                    placeholder="Type or select Department..."
-                    class="w-full pl-3 pr-8 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-900 disabled:bg-slate-50 font-medium bg-white"
-                  />
-                  <button
-                    type="button"
-                    :disabled="isFormReadOnly"
-                    @click="isDepartmentDropdownOpen = !isDepartmentDropdownOpen; isUnitCollegeDropdownOpen = false"
-                    class="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 disabled:opacity-50 transition-colors cursor-pointer"
-                    title="Toggle Department options"
-                  >
-                    <ChevronDown class="w-4 h-4 transition-transform duration-200" :class="{ 'rotate-180': isDepartmentDropdownOpen }" />
-                  </button>
-                  <datalist id="departmentList">
-                    <option v-for="dep in dynamicDepartments" :key="dep" :value="dep">{{ dep }}</option>
-                  </datalist>
-                </div>
-
-                <!-- Custom Dropdown Menu for quick selection -->
-                <div
-                  v-if="isDepartmentDropdownOpen"
-                  class="absolute left-0 right-0 top-full mt-1 z-50 bg-white border border-slate-200 rounded-xl shadow-xl max-h-56 overflow-y-auto py-1 text-xs divide-y divide-slate-100"
-                >
-                  <button
-                    v-for="dep in dynamicDepartments"
-                    :key="dep"
-                    type="button"
-                    @click="form.department = dep; isDepartmentDropdownOpen = false"
-                    class="w-full text-left px-3 py-2 hover:bg-blue-50 hover:text-blue-900 transition-colors flex items-center justify-between cursor-pointer"
-                    :class="form.department === dep ? 'bg-blue-50/70 text-blue-900 font-bold' : 'text-slate-700'"
-                  >
-                    <span>{{ dep }}</span>
-                    <Check v-if="form.department === dep" class="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                  </button>
-                </div>
+                <label class="block font-bold text-slate-700 mb-1">Department *</label>
+                <input
+                  type="text"
+                  v-model="form.department"
+                  :disabled="isFormReadOnly"
+                  placeholder="Enter Department..."
+                  class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-900 disabled:bg-slate-50 font-medium bg-white"
+                />
               </div>
 
               <!-- Proposed Budget -->
