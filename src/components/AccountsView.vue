@@ -1275,7 +1275,7 @@ const cancelDeactivateAccount = () => {
             <div class="relative">
               <Calendar class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <div class="w-full pl-9 pr-3 py-2 text-xs border border-slate-200 rounded-xl bg-slate-50 text-slate-800 font-medium">
-                {{ formatAccountCreatedDate(viewingAccount.createdDate, viewingAccount.email) }}
+                {{ new Date().toISOString().split('T')[0] }}
               </div>
             </div>
           </div>
@@ -1662,7 +1662,7 @@ const cancelDeactivateAccount = () => {
             <div class="relative">
               <Calendar class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <div class="w-full pl-9 pr-3 py-2 text-xs border border-slate-200 rounded-xl bg-slate-50 text-slate-800 font-medium">
-                {{ formatAccountCreatedDate(viewingAccount.createdDate, viewingAccount.email) }}
+                {{ formatAccountCreatedDate(editingAccount.createdDate, editingAccount.email) }}
               </div>
             </div>
           </div>
