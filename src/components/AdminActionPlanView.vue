@@ -47,7 +47,7 @@ import {
 } from '../utils/templateValidation';
 import ActivityReviewModal from './ActivityReviewModal.vue';
 import OrgBadge from './OrgBadge.vue';
-import CreationLoadingModal from './CreationLoadingModal.vue';
+import { runWithActionLoading } from '../services/actionLoading';
 import { 
   FolderPlus, 
   Folder, 
@@ -431,20 +431,30 @@ const handleSaveFiscalYear = async () => {
     creatingFyName.value = normalizedName;
     isCreateFyModalOpen.value = false;
     try {
-      await saveFiscalYearToDb(fyData);
-      // Ensure folder entry exists for repository (triggers a single clean toast via handleCreateFolder)
-      emit('createFolder', {
-        fiscalYear: normalizedName,
-        title: `Fiscal Year ${yearDigits} Strategic Action Plan Repository`,
-        theme: 'Advancing Academic Leadership, Climate Stewardship & Student Empowerment',
-        submissionDeadline: fyForm.value.submissionDeadline,
-        allocatedBudget: 0,
-        description: `Official master repository for storing and approving all organization activities for Fiscal Year ${yearDigits}.`,
-        status: fyForm.value.status === 'Open' ? 'Open' : (fyForm.value.status === 'Archived' ? 'Archived' : 'Locked'),
-        createdBy: 'System Administrator'
-      });
-      loadLocalData();
-      await nextTick();
+      await runWithActionLoading(
+        {
+          title: 'Creating Fiscal Year...',
+          itemName: normalizedName,
+          message: 'Saving the fiscal year and initializing the repository. Please wait...',
+          tone: 'blue'
+        },
+        async () => {
+          await saveFiscalYearToDb(fyData);
+          // Ensure folder entry exists for repository (triggers a single clean toast via handleCreateFolder)
+          emit('createFolder', {
+            fiscalYear: normalizedName,
+            title: `Fiscal Year ${yearDigits} Strategic Action Plan Repository`,
+            theme: 'Advancing Academic Leadership, Climate Stewardship & Student Empowerment',
+            submissionDeadline: fyForm.value.submissionDeadline,
+            allocatedBudget: 0,
+            description: `Official master repository for storing and approving all organization activities for Fiscal Year ${yearDigits}.`,
+            status: fyForm.value.status === 'Open' ? 'Open' : (fyForm.value.status === 'Archived' ? 'Archived' : 'Locked'),
+            createdBy: 'System Administrator'
+          });
+          loadLocalData();
+          await nextTick();
+        }
+      );
     } catch (err: any) {
       isCreateFyModalOpen.value = true;
       emit('showToast', 'Create Failed', err?.message || 'Could not create fiscal year.', 'warning');
@@ -455,32 +465,90 @@ const handleSaveFiscalYear = async () => {
     return;
   }
 
-  await saveFiscalYearToDb(fyData);
-  emit('showToast', 'Fiscal Year Updated', `${normalizedName} has been updated successfully.`, 'success');
-  loadLocalData();
   isCreateFyModalOpen.value = false;
+  try {
+    await runWithActionLoading(
+      {
+        title: 'Saving Fiscal Year...',
+        itemName: normalizedName,
+        message: 'Updating fiscal year settings in the database. Please wait...',
+        tone: 'blue'
+      },
+      async () => {
+        await saveFiscalYearToDb(fyData);
+        loadLocalData();
+        await nextTick();
+      }
+    );
+    emit('showToast', 'Fiscal Year Updated', `${normalizedName} has been updated successfully.`, 'success');
+  } catch (err: any) {
+    isCreateFyModalOpen.value = true;
+    emit('showToast', 'Update Failed', err?.message || 'Could not update fiscal year.', 'warning');
+  }
 };
 
 const handleActivateFy = async (fy: FiscalYear) => {
-  await activateFiscalYearInDb(fy.id);
-  loadLocalData();
-  emit('selectFiscalYear', fy.name);
-  emit('showToast', 'Fiscal Year Activated', `${fy.name} is now Open for organization submissions.`, 'success');
+  try {
+    await runWithActionLoading(
+      {
+        title: 'Opening Fiscal Year...',
+        itemName: fy.name,
+        message: 'Activating fiscal year submissions in the database. Please wait...',
+        tone: 'emerald'
+      },
+      async () => {
+        await activateFiscalYearInDb(fy.id);
+        loadLocalData();
+      }
+    );
+    emit('selectFiscalYear', fy.name);
+    emit('showToast', 'Fiscal Year Activated', `${fy.name} is now Open for organization submissions.`, 'success');
+  } catch (err: any) {
+    emit('showToast', 'Activation Failed', err?.message || 'Could not open fiscal year.', 'warning');
+  }
 };
 
 const handleCloseFy = async (fy: FiscalYear, newStatus: FiscalYearStatus = 'Under Review') => {
-  await closeFiscalYearInDb(fy.id, newStatus);
-  loadLocalData();
-  emit('showToast', 'Fiscal Year Closed', `${fy.name} has been closed (Status: ${newStatus}). Submissions are locked.`, 'info');
+  try {
+    await runWithActionLoading(
+      {
+        title: newStatus === 'Finalized' ? 'Finalizing Fiscal Year...' : 'Closing Fiscal Year...',
+        itemName: fy.name,
+        message: `Updating fiscal year status to ${newStatus}. Please wait...`,
+        tone: newStatus === 'Finalized' ? 'emerald' : 'amber'
+      },
+      async () => {
+        await closeFiscalYearInDb(fy.id, newStatus);
+        loadLocalData();
+      }
+    );
+    emit('showToast', 'Fiscal Year Closed', `${fy.name} has been closed (Status: ${newStatus}). Submissions are locked.`, 'info');
+  } catch (err: any) {
+    emit('showToast', 'Update Failed', err?.message || 'Could not update fiscal year status.', 'warning');
+  }
 };
 
 const handleArchiveFy = async (fy: FiscalYear) => {
   if (!confirm(`Are you sure you want to archive ${fy.name}? All historical action plan records and activities will remain preserved.`)) {
     return;
   }
-  await archiveFiscalYearInDb(fy.id);
-  loadLocalData();
-  emit('showToast', 'Fiscal Year Archived', `${fy.name} has been archived. All records preserved.`, 'info');
+  try {
+    await runWithActionLoading(
+      {
+        title: 'Archiving Fiscal Year...',
+        itemName: fy.name,
+        message: 'Archiving fiscal year while preserving all historical records. Please wait...',
+        tone: 'amber'
+      },
+      async () => {
+        await archiveFiscalYearInDb(fy.id);
+        loadLocalData();
+      }
+    );
+    emit('showToast', 'Fiscal Year Archived', `${fy.name} has been archived. All records preserved.`, 'info');
+  } catch (err: any) {
+    emit('showToast', 'Archive Failed', err?.message || 'Could not archive fiscal year.', 'warning');
+  }
 };
 
 // Delete Empty / Not Started Action Plan Folder
@@ -508,12 +576,27 @@ const confirmDeleteFy = async () => {
     return;
   }
 
-  await deleteFiscalYearFromDb(target.id, target.name);
-  emit('deleteFolder', target.name);
-  loadLocalData();
   isDeleteFyModalOpen.value = false;
   fyToDelete.value = null;
-  emit('showToast', 'Action Plan Folder Deleted', `${target.name} action plan folder has been permanently deleted.`, 'info');
+  try {
+    await runWithActionLoading(
+      {
+        title: 'Deleting Action Plan Folder...',
+        itemName: target.name,
+        message: 'Permanently removing the empty fiscal year folder from the database. Please wait...',
+        tone: 'rose'
+      },
+      async () => {
+        await deleteFiscalYearFromDb(target.id, target.name);
+        emit('deleteFolder', target.name);
+        loadLocalData();
+        await nextTick();
+      }
+    );
+    emit('showToast', 'Action Plan Folder Deleted', `${target.name} action plan folder has been permanently deleted.`, 'info');
+  } catch (err: any) {
+    emit('showToast', 'Delete Failed', err?.message || 'Could not delete fiscal year folder.', 'warning');
+  }
 };
 
 // ============================================================================
@@ -805,14 +888,25 @@ const handleCreateNewTemplate = async () => {
   isCreateTemplateModalOpen.value = false;
 
   try {
-    const savedTpl = await saveTemplateToDb(baseTpl);
-    loadLocalData();
-    if (!templates.value.some(t => t.id === savedTpl.id)) {
-      templates.value = [savedTpl, ...templates.value];
-    }
-    selectedTemplateId.value = savedTpl.id;
-    editableTemplate.value = JSON.parse(JSON.stringify(savedTpl));
-    await nextTick();
+    const savedTpl = await runWithActionLoading(
+      {
+        title: 'Creating Draft Template...',
+        itemName: trimmedName,
+        message: 'Saving your template to the database and preparing the Template Builder. Please wait...',
+        tone: 'blue'
+      },
+      async () => {
+        const saved = await saveTemplateToDb(baseTpl);
+        loadLocalData();
+        if (!templates.value.some(t => t.id === saved.id)) {
+          templates.value = [saved, ...templates.value];
+        }
+        selectedTemplateId.value = saved.id;
+        editableTemplate.value = JSON.parse(JSON.stringify(saved));
+        await nextTick();
+        return saved;
+      }
+    );
     emit(
       'showToast',
       'Draft Template Created',
@@ -840,11 +934,25 @@ const handleDuplicateTemplate = async (templateId: string) => {
   isSavingTemplate.value = true;
   try {
     const uniqueCopyName = generateUniqueTemplateCopyName(source.name, templates.value);
-    const duplicated = await duplicateTemplateInDb(templateId, uniqueCopyName);
-    loadLocalData();
+    const duplicated = await runWithActionLoading(
+      {
+        title: 'Duplicating Template...',
+        itemName: uniqueCopyName,
+        message: 'Creating a draft copy of the template in the database. Please wait...',
+        tone: 'blue'
+      },
+      async () => {
+        const copy = await duplicateTemplateInDb(templateId, uniqueCopyName);
+        loadLocalData();
+        if (copy) {
+          selectedTemplateId.value = copy.id;
+          editableTemplate.value = JSON.parse(JSON.stringify(copy));
+          await nextTick();
+        }
+        return copy;
+      }
+    );
     if (duplicated) {
-      selectedTemplateId.value = duplicated.id;
-      editableTemplate.value = JSON.parse(JSON.stringify(duplicated));
       emit('showToast', 'Template Duplicated', `Duplicated "${source.name}" as "${duplicated.name}" (Draft).`, 'success');
     }
   } catch (err: any) {
@@ -876,9 +984,20 @@ const handleSaveTemplateChanges = async () => {
 
   isSavingTemplate.value = true;
   try {
-    await saveTemplateToDb(draftPayload);
-    editableTemplate.value = JSON.parse(JSON.stringify(draftPayload));
-    loadLocalData();
+    await runWithActionLoading(
+      {
+        title: 'Saving Template...',
+        itemName: draftPayload.name,
+        message: 'Saving template layout and styling changes as Draft. Please wait...',
+        tone: 'blue'
+      },
+      async () => {
+        await saveTemplateToDb(draftPayload);
+        editableTemplate.value = JSON.parse(JSON.stringify(draftPayload));
+        loadLocalData();
+        await nextTick();
+      }
+    );
     emit(
       'showToast',
       'Saved as Draft',
@@ -900,10 +1019,20 @@ const handlePublishTemplate = async () => {
 
   isSavingTemplate.value = true;
   try {
-    await saveTemplateToDb(publishedPayload);
-
-    editableTemplate.value = JSON.parse(JSON.stringify(publishedPayload));
-    loadLocalData();
+    await runWithActionLoading(
+      {
+        title: 'Publishing Template...',
+        itemName: publishedPayload.name,
+        message: 'Publishing template so it can be assigned to fiscal years. Please wait...',
+        tone: 'emerald'
+      },
+      async () => {
+        await saveTemplateToDb(publishedPayload);
+        editableTemplate.value = JSON.parse(JSON.stringify(publishedPayload));
+        loadLocalData();
+        await nextTick();
+      }
+    );
     emit(
       'showToast',
       'Template Published',
@@ -949,14 +1078,25 @@ const confirmDeleteTemplate = async () => {
   const target = templateToDelete.value;
 
   isDeletingTemplate.value = true;
+  isDeleteTemplateModalOpen.value = false;
+  templateToDelete.value = null;
+  templateDeleteAssignedFyName.value = null;
   try {
-    await deleteTemplateFromDb(target.id);
-    loadLocalData();
-    const nextTemplate = templates.value[0] || DEFAULT_MSUN_ACTION_PLAN_TEMPLATE;
-    selectedTemplateId.value = nextTemplate.id;
-    isDeleteTemplateModalOpen.value = false;
-    templateToDelete.value = null;
-    templateDeleteAssignedFyName.value = null;
+    await runWithActionLoading(
+      {
+        title: 'Deleting Template...',
+        itemName: target.name,
+        message: 'Permanently removing the template from the database. Please wait...',
+        tone: 'rose'
+      },
+      async () => {
+        await deleteTemplateFromDb(target.id);
+        loadLocalData();
+        const nextTemplate = templates.value[0] || DEFAULT_MSUN_ACTION_PLAN_TEMPLATE;
+        selectedTemplateId.value = nextTemplate.id;
+        await nextTick();
+      }
+    );
     emit('showToast', 'Template Deleted', `Template "${target.name}" was permanently removed.`, 'info');
   } catch (err: any) {
     emit('showToast', 'Delete Failed', err?.message || 'Could not delete template.', 'warning');
@@ -2823,22 +2963,6 @@ const previewTotalBudget = computed(() => {
         </div>
       </div>
     </div>
-
-    <!-- CREATING DRAFT TEMPLATE LOADING MODAL -->
-    <CreationLoadingModal
-      :is-open="isCreatingTemplate"
-      title="Creating Draft Template..."
-      :item-name="creatingTemplateName"
-      message="Saving your template to the database and preparing the Template Builder. Please wait..."
-    />
-
-    <!-- CREATING FISCAL YEAR LOADING MODAL -->
-    <CreationLoadingModal
-      :is-open="isCreatingFy"
-      title="Creating Fiscal Year..."
-      :item-name="creatingFyName"
-      message="Saving the fiscal year and initializing the repository. Please wait..."
-    />
   </div>
 
   <!-- Delete Fiscal Year Action Plan Confirmation Modal -->

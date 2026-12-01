@@ -50,6 +50,7 @@ import { buildDraftKey, clearLocalDraft } from '../utils/draftStorage';
 import { saveActivityToDb, getActionPlanTemplates, getFiscalYears, syncTemplatesWithBackend, readLS, writeLS, LS_ACTIVITIES, notifyActivitiesUpdated, subscribeToOrganizations, type Unsubscribe } from '../services/db';
 import { getOptionLabelsByCategory } from '../services/optionsService';
 import QuickAddOptionButton from './QuickAddOptionButton.vue';
+import { runWithActionLoading } from '../services/actionLoading';
 
 const props = withDefaults(
   defineProps<{
@@ -769,7 +770,15 @@ const handleCopyToCurrentFiscalYear = async (origAct: Activity) => {
   };
 
   try {
-    await saveActivityToDb(copiedActivity);
+    await runWithActionLoading(
+      {
+        title: 'Copying Activity to Current FY...',
+        itemName: origAct.title,
+        message: `Creating a fresh Draft copy in ${currentFy}. Please wait...`,
+        tone: 'blue'
+      },
+      () => saveActivityToDb(copiedActivity)
+    );
     emit('updateActivity', copiedActivity, true);
   } catch (err: any) {
     emit('showToast', 'Database Sync Error', err?.message || 'Could not copy activity to database.', 'warning');
@@ -894,7 +903,15 @@ const handleApproveFromModal = async (activityId: string, remarks?: string) => {
     return;
   }
 
-  const result = await apiService.approveActivity(target, props.currentUser, remarks);
+  const result = await runWithActionLoading(
+    {
+      title: 'Approving Activity...',
+      itemName: target.title,
+      message: 'Recording approval decision in the database. Please wait...',
+      tone: 'emerald'
+    },
+    () => apiService.approveActivity(target, props.currentUser!, remarks)
+  );
   if (result.success && result.activity) {
     emit('updateActivity', result.activity, true);
     selectedActivityForReview.value = result.activity;
@@ -913,7 +930,15 @@ const handleDeferFromModal = async (activityId: string, reason: string) => {
     return;
   }
 
-  const result = await apiService.deferActivity(target, props.currentUser, reason);
+  const result = await runWithActionLoading(
+    {
+      title: 'Deferring Activity...',
+      itemName: target.title,
+      message: 'Returning activity for revision and saving remarks. Please wait...',
+      tone: 'amber'
+    },
+    () => apiService.deferActivity(target, props.currentUser!, reason)
+  );
   if (result.success && result.activity) {
     emit('updateActivity', result.activity, true);
     selectedActivityForReview.value = result.activity;
@@ -932,7 +957,15 @@ const handleRejectFromModal = async (activityId: string, remarks: string) => {
     return;
   }
 
-  const result = await apiService.rejectActivity(target, props.currentUser, remarks);
+  const result = await runWithActionLoading(
+    {
+      title: 'Rejecting Activity...',
+      itemName: target.title,
+      message: 'Recording rejection decision and remarks in the database. Please wait...',
+      tone: 'rose'
+    },
+    () => apiService.rejectActivity(target, props.currentUser!, remarks)
+  );
   if (result.success && result.activity) {
     emit('updateActivity', result.activity, true);
     selectedActivityForReview.value = result.activity;
@@ -947,7 +980,15 @@ const handleResubmitFromModal = async (activityId: string, notes?: string) => {
   const target = props.activities.find(a => a.id === activityId);
   if (!target) return;
 
-  const result = await apiService.resubmitActivity(target, props.currentUser, notes);
+  const result = await runWithActionLoading(
+    {
+      title: 'Resubmitting Proposal...',
+      itemName: target.title,
+      message: 'Submitting updated proposal to the approval workflow. Please wait...',
+      tone: 'blue'
+    },
+    () => apiService.resubmitActivity(target, props.currentUser!, notes)
+  );
   if (result.success && result.activity) {
     emit('updateActivity', result.activity, true);
     selectedActivityForReview.value = result.activity;
@@ -966,7 +1007,15 @@ const handleSetDraftFromModal = async (activityId: string) => {
     return;
   }
 
-  const result = await apiService.setActivityToDraft(target, props.currentUser);
+  const result = await runWithActionLoading(
+    {
+      title: 'Reverting to Draft...',
+      itemName: target.title,
+      message: 'Updating activity status back to Draft. Please wait...',
+      tone: 'blue'
+    },
+    () => apiService.setActivityToDraft(target, props.currentUser!)
+  );
   if (!result.success || !result.activity) {
     emit('showToast', 'Database Sync Error', result.message || 'Could not revert activity to Draft.', 'warning');
     return;
@@ -1002,10 +1051,19 @@ const openConfirmPlanModal = () => {
 const handleConfirmActionPlan = async () => {
   if (!props.currentUser || unconfirmedDecisionsCount.value === 0) return;
   isConfirmingPlan.value = true;
+  isConfirmPlanModalOpen.value = false;
 
   try {
     const orgToConfirm = viewedOrg.value === 'ALL' ? (userCouncilOrg.value || 'CBIT') : viewedOrg.value;
-    const res = await apiService.confirmActionPlan(orgToConfirm, selectedFiscalYear.value, props.currentUser);
+    const res = await runWithActionLoading(
+      {
+        title: 'Confirming Action Plan...',
+        itemName: `${orgToConfirm} • ${selectedFiscalYear.value}`,
+        message: 'Finalizing approved and rejected activities in the database. Please wait...',
+        tone: 'emerald'
+      },
+      () => apiService.confirmActionPlan(orgToConfirm, selectedFiscalYear.value, props.currentUser!)
+    );
 
     if (!res.success) {
       emit('showToast', 'Confirmation Error', res.message || 'Failed to confirm action plan.', 'warning');
@@ -1114,7 +1172,15 @@ const handleQuickStatusSelect = async (act: Activity, newStatus: string) => {
       selectedActivityForReview.value = updated;
     }
     try {
-      await saveActivityToDb(updated);
+      await runWithActionLoading(
+        {
+          title: 'Approving Activity...',
+          itemName: act.title,
+          message: 'Saving approval decision to the database. Please wait...',
+          tone: 'emerald'
+        },
+        () => saveActivityToDb(updated)
+      );
       emit('showToast', 'Activity Approved for Action Plan! 🎉', `"${act.title}" is approved in the Action Plan. It is placed into Activity Management as Draft where you can fill out the DAD form.`, 'success');
     } catch (err: any) {
       emit('updateActivity', act, true);
@@ -1125,7 +1191,15 @@ const handleQuickStatusSelect = async (act: Activity, newStatus: string) => {
     }
   } else if (newStatus === 'Draft') {
     try {
-      const res = await apiService.setActivityToDraft(act, props.currentUser);
+      const res = await runWithActionLoading(
+        {
+          title: 'Updating Status to Draft...',
+          itemName: act.title,
+          message: 'Saving status change to the database. Please wait...',
+          tone: 'blue'
+        },
+        () => apiService.setActivityToDraft(act, props.currentUser!)
+      );
       if (!res.success || !res.activity) {
         emit('showToast', 'Database Sync Error', res.message || 'Could not set activity status to Draft.', 'warning');
         return;
@@ -1148,10 +1222,20 @@ const handleConfirmRejectionWithReason = async () => {
   if (!targetActivityForRejection.value || !rejectionReasonInput.value.trim() || !props.currentUser) return;
   const act = targetActivityForRejection.value;
   const reason = rejectionReasonInput.value.trim();
+  isRejectModalOpen.value = false;
 
   try {
-    const res = await apiService.rejectActivity(act, props.currentUser, reason);
+    const res = await runWithActionLoading(
+      {
+        title: 'Rejecting Activity...',
+        itemName: act.title,
+        message: 'Recording rejection reason in the database. Please wait...',
+        tone: 'rose'
+      },
+      () => apiService.rejectActivity(act, props.currentUser!, reason)
+    );
     if (!res.success || !res.activity) {
+      isRejectModalOpen.value = true;
       emit('showToast', 'Rejection Error', res.message || 'Could not reject activity in database.', 'warning');
       return;
     }
@@ -1164,10 +1248,10 @@ const handleConfirmRejectionWithReason = async () => {
       isPlanConfirmed: false
     };
     emit('updateActivity', updated, true);
-    isRejectModalOpen.value = false;
     targetActivityForRejection.value = null;
     emit('showToast', 'Activity Rejected ❌', `"${act.title}" marked as rejected. Reason: "${reason}". Click "Confirm Action Plan" to finalize into Rejected card.`, 'warning');
   } catch (err: any) {
+    isRejectModalOpen.value = true;
     emit('showToast', 'Database Sync Error', err?.message || 'Could not reject activity in database.', 'warning');
   }
 };

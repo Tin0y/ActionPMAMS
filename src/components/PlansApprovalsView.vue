@@ -41,6 +41,7 @@ import { notificationService } from '../services/notificationService';
 import OrgBadge from './OrgBadge.vue';
 import DadDocumentModal from './DadDocumentModal.vue';
 import ActivityReviewModal from './ActivityReviewModal.vue';
+import { runWithActionLoading } from '../services/actionLoading';
 
 const props = defineProps<{
   activities: Activity[];
@@ -158,7 +159,15 @@ const handleApproveActivityFromModal = async (activityId: string, remarks?: stri
   }
   setActivityProcessing(activityId, true);
   try {
-    const result = await apiService.approveActivity(target, props.currentUser, remarks);
+    const result = await runWithActionLoading(
+      {
+        title: 'Approving Activity...',
+        itemName: target.title,
+        message: 'Recording approval decision and updating workflow stage. Please wait...',
+        tone: 'emerald'
+      },
+      () => apiService.approveActivity(target, props.currentUser!, remarks)
+    );
     if (result.success && result.activity) {
       emit('updateActivity', result.activity, true);
       selectedActivityForReview.value = result.activity;
@@ -179,7 +188,15 @@ const handleDeferActivityFromModal = async (activityId: string, reason: string) 
   if (!target || !props.currentUser || isActivityProcessing(activityId)) return;
   setActivityProcessing(activityId, true);
   try {
-    const result = await apiService.deferActivity(target, props.currentUser, reason);
+    const result = await runWithActionLoading(
+      {
+        title: 'Deferring Activity...',
+        itemName: target.title,
+        message: 'Returning activity for revision and saving remarks. Please wait...',
+        tone: 'amber'
+      },
+      () => apiService.deferActivity(target, props.currentUser!, reason)
+    );
     if (result.success && result.activity) {
       emit('updateActivity', result.activity, true);
       selectedActivityForReview.value = result.activity;
@@ -197,7 +214,15 @@ const handleRejectActivityFromModal = async (activityId: string, remarks: string
   if (!target || !props.currentUser || isActivityProcessing(activityId)) return;
   setActivityProcessing(activityId, true);
   try {
-    const result = await apiService.rejectActivity(target, props.currentUser, remarks);
+    const result = await runWithActionLoading(
+      {
+        title: 'Rejecting Activity...',
+        itemName: target.title,
+        message: 'Recording rejection decision and remarks in the database. Please wait...',
+        tone: 'rose'
+      },
+      () => apiService.rejectActivity(target, props.currentUser!, remarks)
+    );
     if (result.success && result.activity) {
       emit('updateActivity', result.activity, true);
       selectedActivityForReview.value = result.activity;
@@ -215,7 +240,15 @@ const handleResubmitActivityFromModal = async (activityId: string, notes?: strin
   if (!target || !props.currentUser || isActivityProcessing(activityId)) return;
   setActivityProcessing(activityId, true);
   try {
-    const result = await apiService.resubmitActivity(target, props.currentUser, notes);
+    const result = await runWithActionLoading(
+      {
+        title: 'Resubmitting Proposal...',
+        itemName: target.title,
+        message: 'Submitting updated proposal back to the approval workflow. Please wait...',
+        tone: 'blue'
+      },
+      () => apiService.resubmitActivity(target, props.currentUser!, notes)
+    );
     if (result.success && result.activity) {
       emit('updateActivity', result.activity, true);
       selectedActivityForReview.value = result.activity;
@@ -415,7 +448,15 @@ const handleConfirmDefer = async () => {
   if (props.currentUser) {
     setActivityProcessing(targetActivity.id, true);
     try {
-      const apiResult = await apiService.deferActivity(targetActivity.id, props.currentUser, note);
+      const apiResult = await runWithActionLoading(
+        {
+          title: 'Deferring Activity...',
+          itemName: targetActivity.title,
+          message: 'Returning proposal to organization with revision remarks. Please wait...',
+          tone: 'amber'
+        },
+        () => apiService.deferActivity(targetActivity.id, props.currentUser!, note)
+      );
       if (apiResult.success && apiResult.activity) {
         emit('updateActivity', apiResult.activity, true);
         emit(
@@ -467,7 +508,15 @@ const handleResubmitActivity = async (activity: Activity) => {
   if (props.currentUser) {
     setActivityProcessing(activity.id, true);
     try {
-      const apiResult = await apiService.resubmitActivity(activity.id, props.currentUser);
+      const apiResult = await runWithActionLoading(
+        {
+          title: 'Resubmitting Activity...',
+          itemName: activity.title,
+          message: 'Forwarding updated proposal back to the approval workflow. Please wait...',
+          tone: 'blue'
+        },
+        () => apiService.resubmitActivity(activity.id, props.currentUser!)
+      );
       if (apiResult.success && apiResult.activity) {
         emit('updateActivity', apiResult.activity, true);
         emit(
@@ -733,7 +782,15 @@ const handleAdvanceWorkflowStage = async (activity: Activity) => {
   if (props.currentUser) {
     setActivityProcessing(activity.id, true);
     try {
-      const apiResult = await apiService.advanceWorkflowStep(activity, props.currentUser, currentStage);
+      const apiResult = await runWithActionLoading(
+        {
+          title: currentStage >= maxStages ? 'Approving Final Report...' : 'Approving & Advancing Stage...',
+          itemName: activity.title,
+          message: 'Recording approval decision and notifying next reviewer. Please wait...',
+          tone: 'emerald'
+        },
+        () => apiService.advanceWorkflowStep(activity, props.currentUser!, currentStage)
+      );
       if (apiResult.success && apiResult.activity) {
         emit('updateActivity', apiResult.activity, true);
 

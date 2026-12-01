@@ -43,6 +43,7 @@ import {
 import { ORGANIZATIONS, isCollegeOrg, evaluateStepPermission, canOrgConfirmExternalClearance, isStudentOrgForActivity, getWorkflowTimelineForOrg } from '../data/initialData';
 import { apiService } from '../services/api';
 import { notificationService } from '../services/notificationService';
+import { runWithActionLoading } from '../services/actionLoading';
 import {
   getAttachmentName,
   getAttachmentUrl,
@@ -630,7 +631,15 @@ const handleAdvanceStep = async (stepId: number) => {
   if (props.currentUser) {
     isAdvancingStep.value = true;
     try {
-      const apiResult = await apiService.advanceWorkflowStep(props.activity, props.currentUser, stepId);
+      const apiResult = await runWithActionLoading(
+        {
+          title: stepId >= maxStages.value ? 'Approving Final Report...' : 'Approving & Advancing Stage...',
+          itemName: props.activity.title,
+          message: 'Recording approval decision and updating workflow timeline. Please wait...',
+          tone: 'emerald'
+        },
+        () => apiService.advanceWorkflowStep(props.activity!, props.currentUser!, stepId)
+      );
       if (apiResult.success && apiResult.activity) {
         emit('updateActivity', apiResult.activity, true);
 
@@ -780,7 +789,15 @@ const handleDeferActivity = async (payload: { reason: string; stageId: number })
 
   isAdvancingStep.value = true;
   try {
-    const apiResult = await apiService.deferActivity(props.activity, props.currentUser, reason, payload.stageId);
+    const apiResult = await runWithActionLoading(
+      {
+        title: 'Deferring Activity...',
+        itemName: props.activity.title,
+        message: 'Returning activity for revision and dispatching notification. Please wait...',
+        tone: 'amber'
+      },
+      () => apiService.deferActivity(props.activity!, props.currentUser!, reason, payload.stageId)
+    );
     if (!apiResult.success || !apiResult.activity) {
       emit('showToast', 'Deferral Rejected ⚠️', apiResult.message || 'Unauthorized or invalid stage for deferral.', 'warning');
       return;
@@ -822,7 +839,15 @@ const handleResubmitActivity = async (notes?: string) => {
 
   isAdvancingStep.value = true;
   try {
-    const apiResult = await apiService.resubmitActivity(props.activity, props.currentUser, notes);
+    const apiResult = await runWithActionLoading(
+      {
+        title: 'Resubmitting Activity...',
+        itemName: props.activity.title,
+        message: 'Submitting updated proposal back to the approval workflow. Please wait...',
+        tone: 'blue'
+      },
+      () => apiService.resubmitActivity(props.activity!, props.currentUser!, notes)
+    );
     if (!apiResult.success || !apiResult.activity) {
       emit('showToast', 'Resubmission Rejected ⚠️', apiResult.message || 'Unauthorized or invalid state for resubmission.', 'warning');
       return;

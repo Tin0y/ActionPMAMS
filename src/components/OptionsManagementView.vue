@@ -14,6 +14,7 @@ import {
   countOptionUsage
 } from '../services/optionsService';
 import AddOptionModal from './AddOptionModal.vue';
+import { runWithActionLoading } from '../services/actionLoading';
 import { 
   Sliders, 
   Plus, 
@@ -151,8 +152,19 @@ const getUsage = (opt: SystemDropdownOption) => {
 
 // Actions
 const handleToggleActive = async (opt: SystemDropdownOption) => {
+  const willActivate = opt.isActive === false;
   try {
-    const updated = await toggleDropdownOptionActive(opt.id);
+    const updated = await runWithActionLoading(
+      {
+        title: willActivate ? 'Activating Option...' : 'Deactivating Option...',
+        itemName: opt.label,
+        message: willActivate
+          ? 'Activating option in the database. Please wait...'
+          : 'Deactivating option in the database. Please wait...',
+        tone: willActivate ? 'emerald' : 'rose'
+      },
+      () => toggleDropdownOptionActive(opt.id)
+    );
     if (updated) {
       showFeedback('success', `Option "${opt.label}" is now ${updated.isActive ? 'Active' : 'Deactivated'}.`);
     }
@@ -185,7 +197,15 @@ const handleDelete = async (opt: SystemDropdownOption) => {
     return;
   }
 
-  const res = await deleteDropdownOption(opt.id, props.activities, props.organizations);
+  const res = await runWithActionLoading(
+    {
+      title: 'Deleting Option...',
+      itemName: opt.label,
+      message: 'Permanently removing option from the database. Please wait...',
+      tone: 'rose'
+    },
+    () => deleteDropdownOption(opt.id, props.activities, props.organizations)
+  );
   if (res.success) {
     showFeedback('success', `Removed option "${opt.label}".`);
   } else {

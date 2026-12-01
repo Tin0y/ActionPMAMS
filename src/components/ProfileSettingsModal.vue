@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, reactive, computed, watch } from 'vue';
 import { UserAccount, UserRole, formatUserRole } from '../types';
+import { runWithActionLoading } from '../services/actionLoading';
 import { 
   ArrowLeft, 
   User, 
@@ -561,15 +562,24 @@ const handleUpdatePassword = async () => {
 
   isUpdatingPassword.value = true;
   try {
-    const result = await changeCurrentUserPassword(
-      securityForm.currentPassword,
-      securityForm.newPassword,
+    const result = await runWithActionLoading(
       {
-        id: props.currentUser?.id,
-        email: props.currentUser?.email,
-        studentId: props.currentUser?.studentId,
-        username: props.currentUser?.username
-      }
+        title: 'Updating Password...',
+        itemName: props.currentUser?.name || '',
+        message: 'Securing your new password in the database. Please wait...',
+        tone: 'blue'
+      },
+      () =>
+        changeCurrentUserPassword(
+          securityForm.currentPassword,
+          securityForm.newPassword,
+          {
+            id: props.currentUser?.id,
+            email: props.currentUser?.email,
+            studentId: props.currentUser?.studentId,
+            username: props.currentUser?.username
+          }
+        )
     );
     if (!result.ok) {
       securityError.value = result.message || 'Failed to update password.';

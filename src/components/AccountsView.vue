@@ -31,7 +31,6 @@ import {
 import { ORGANIZATIONS, INITIAL_USER_ACCOUNTS } from '../data/initialData';
 import { isCustomAvatarUrl } from '../services/auth';
 import OrgSelectDropdown from './OrgSelectDropdown.vue';
-import CreationLoadingModal from './CreationLoadingModal.vue';
 
 const formatAccountCreatedDate = (dateStr?: string, userEmail?: string): string => {
   if (dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr.trim())) return dateStr.trim();
@@ -2129,12 +2128,5 @@ const cancelDeactivateAccount = () => {
 
       </div>
     </div>
-
-    <CreationLoadingModal
-      :is-open="Boolean(props.isCreating)"
-      title="Creating User Account..."
-      :item-name="creatingAccountName"
-      message="Securing credentials and saving the new account to the database. Please wait..."
-    />
   </div>
 </template>

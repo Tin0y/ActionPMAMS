@@ -3,7 +3,7 @@ import { ref, watch, computed, nextTick } from 'vue';
 import { SystemDropdownOption, SystemOptionCategory } from '../types';
 import { OPTION_CATEGORIES, saveDropdownOption } from '../services/optionsService';
 import { X, Plus, Check, AlertCircle } from 'lucide-vue-next';
-import CreationLoadingModal from './CreationLoadingModal.vue';
+import { runWithActionLoading } from '../services/actionLoading';
 
 const props = defineProps<{
   isOpen: boolean;
@@ -84,16 +84,27 @@ const handleSave = async () => {
   errorMessage.value = '';
 
   try {
-    const saved = await saveDropdownOption({
-      id: props.editOption?.id,
-      category: selectedCategory.value as SystemOptionCategory,
-      label: cleanLabel,
-      value: resolvedValue,
-      description: description.value.trim(),
-      order: Number(order.value) || 1,
-      isActive: isActive.value,
-      isSystemProtected: props.editOption?.isSystemProtected || false
-    });
+    const saved = await runWithActionLoading(
+      {
+        title: isEditing.value ? 'Saving Option...' : 'Creating Option...',
+        itemName: cleanLabel,
+        message: isEditing.value
+          ? 'Updating option changes in the database. Please wait...'
+          : 'Saving the new option to the database so it becomes available across all forms. Please wait...',
+        tone: 'blue'
+      },
+      () =>
+        saveDropdownOption({
+          id: props.editOption?.id,
+          category: selectedCategory.value as SystemOptionCategory,
+          label: cleanLabel,
+          value: resolvedValue,
+          description: description.value.trim(),
+          order: Number(order.value) || 1,
+          isActive: isActive.value,
+          isSystemProtected: props.editOption?.isSystemProtected || false
+        })
+    );
 
     emit('saved', saved);
     emit('close');
@@ -106,7 +117,7 @@ const handleSave = async () => {
 </script>
 
 <template>
-  <div v-if="isOpen && !(!isEditing && isSubmitting)" class="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150">
+  <div v-if="isOpen && !isSubmitting" class="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150">
     <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden border border-slate-200 animate-in zoom-in-95 duration-150">
       
       <!-- Modal Header -->
@@ -237,12 +248,5 @@ const handleSave = async () => {
 
     </div>
   </div>
-
-  <CreationLoadingModal
-    :is-open="isOpen && !isEditing && isSubmitting"
-    title="Creating Option..."
-    :item-name="label.trim()"
-    message="Saving the new option to the database so it becomes available across all forms. Please wait..."
-  />
 </template>
 

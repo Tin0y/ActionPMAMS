@@ -36,7 +36,7 @@ import { ORGANIZATIONS, INITIAL_ORGANIZATIONS, ORG_COLORS, getOrgTheme, INITIAL_
 import OrgBadge from './OrgBadge.vue';
 import OrganizationProfileModal from './OrganizationProfileModal.vue';
 import AttachmentPreviewModal from './AttachmentPreviewModal.vue';
-import CreationLoadingModal from './CreationLoadingModal.vue';
+import { runWithActionLoading } from '../services/actionLoading';
 import { getOptionLabelsByCategory } from '../services/optionsService';
 import QuickAddOptionButton from './QuickAddOptionButton.vue';
 import { saveOrganizationToDb, subscribeToOrganizations, notifyOrganizationsUpdated, type Unsubscribe } from '../services/db';
@@ -235,38 +235,60 @@ const toggleOrgStatus = (org: StudentOrganization) => {
   }
 };
 
-const applyOrgStatusChange = (org: StudentOrganization, newStatus: 'Active' | 'Inactive') => {
-  org.status = newStatus;
-  
+const applyOrgStatusChange = async (org: StudentOrganization, newStatus: 'Active' | 'Inactive') => {
+  const previousStatus = org.status;
   const target = organizationsList.value.find(o => o.id === org.id);
+  const orgLabel = `${org.name} (${org.acronym})`;
+
+  org.status = newStatus;
   if (target) {
     target.status = newStatus;
   }
   if (managingOrg.value && managingOrg.value.id === org.id) {
     managingOrg.value.status = newStatus;
   }
-  
   persistOrganizations();
 
-  saveOrganizationToDb(target || org).catch((err) => {
-    console.warn('Failed to update organization in Firestore:', err);
-  });
+  try {
+    await runWithActionLoading(
+      {
+        title: newStatus === 'Active' ? 'Activating Organization...' : 'Deactivating Organization...',
+        itemName: orgLabel,
+        message: newStatus === 'Active'
+          ? 'Activating the organization in the database. Please wait...'
+          : 'Deactivating the organization in the database. Please wait...',
+        tone: newStatus === 'Active' ? 'emerald' : 'rose'
+      },
+      async () => {
+        await saveOrganizationToDb(target || org);
+      }
+    );
 
-  emit(
-    'showToast',
-    newStatus === 'Active' ? 'Organization Activated' : 'Organization Deactivated',
-    newStatus === 'Active'
-      ? `${org.name} (${org.acronym}) is now active and accredited for student activities.`
-      : `${org.name} (${org.acronym}) has been deactivated. Proposals and operations are suspended.`,
-    newStatus === 'Active' ? 'success' : 'warning'
-  );
+    emit(
+      'showToast',
+      newStatus === 'Active' ? 'Organization Activated' : 'Organization Deactivated',
+      newStatus === 'Active'
+        ? `${org.name} (${org.acronym}) is now active and accredited for student activities.`
+        : `${org.name} (${org.acronym}) has been deactivated. Proposals and operations are suspended.`,
+      newStatus === 'Active' ? 'success' : 'warning'
+    );
+  } catch (err: any) {
+    org.status = previousStatus;
+    if (target) target.status = previousStatus;
+    if (managingOrg.value && managingOrg.value.id === org.id) {
+      managingOrg.value.status = previousStatus;
+    }
+    persistOrganizations();
+    emit('showToast', 'Status Update Failed', err?.message || 'Failed to update organization status in database.', 'warning');
+  }
 };
 
 const confirmDeactivateOrg = () => {
   if (deactivatingOrg.value) {
-    applyOrgStatusChange(deactivatingOrg.value, 'Inactive');
+    const targetOrg = deactivatingOrg.value;
     deactivatingOrg.value = null;
     orgPendingActivities.value = [];
+    void applyOrgStatusChange(targetOrg, 'Inactive');
   }
 };
 
@@ -707,17 +729,32 @@ const handleSaveOrg = async () => {
       target.president = presMember.fullName.trim();
     }
   }
+  const currentEditing = managingOrg.value;
   persistOrganizations();
   if (target) {
+    managingOrg.value = null;
     try {
-      await saveOrganizationToDb(target);
+      await runWithActionLoading(
+        {
+          title: 'Saving Organization...',
+          itemName: `${currentEditing.name} (${currentEditing.acronym})`,
+          message: 'Saving organization profile updates to the database. Please wait...',
+          tone: 'blue'
+        },
+        async () => {
+          await saveOrganizationToDb(target);
+          await nextTick();
+        }
+      );
     } catch (err: any) {
+      managingOrg.value = currentEditing;
       emit('showToast', 'Database Save Error', err?.message || 'Failed to save organization updates to PostgreSQL.', 'warning');
       return;
     }
+  } else {
+    managingOrg.value = null;
   }
-  emit('showToast', 'Organization Profile Updated', `${managingOrg.value.name} (${managingOrg.value.acronym}) compliance information saved.`, 'success');
-  managingOrg.value = null;
+  emit('showToast', 'Organization Profile Updated', `${currentEditing.name} (${currentEditing.acronym}) compliance information saved.`, 'success');
 };
 
 // ==========================================
@@ -921,8 +958,18 @@ const handleSaveNewOrg = async () => {
   persistOrganizations();
 
   try {
-    await saveOrganizationToDb(newOrg);
-    await nextTick();
+    await runWithActionLoading(
+      {
+        title: 'Creating Organization...',
+        itemName: `${newOrg.name} (${newOrg.acronym})`,
+        message: 'Saving the organization to the database and updating the directory. Please wait...',
+        tone: 'blue'
+      },
+      async () => {
+        await saveOrganizationToDb(newOrg);
+        await nextTick();
+      }
+    );
     emit('showToast', 'Organization Created', `"${newOrg.name}" (${newOrg.acronym}) registered successfully.`, 'success');
   } catch (err: any) {
     organizationsList.value = organizationsList.value.filter(o => o.id !== newOrg.id);
@@ -2245,13 +2292,6 @@ const handleSaveNewOrg = async () => {
       :file-size="previewingOrgAttachment?.fileSize"
       :upload-date="previewingOrgAttachment?.uploadDate"
       @close="previewingOrgAttachment = null"
-    />
-
-    <CreationLoadingModal
-      :is-open="isCreatingOrg"
-      title="Creating Organization..."
-      :item-name="creatingOrgName"
-      message="Saving the organization to the database and updating the directory. Please wait..."
     />
   </div>
 </template>

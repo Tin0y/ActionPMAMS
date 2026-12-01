@@ -83,6 +83,7 @@ import EmailInboxModal from './components/EmailInboxModal.vue';
 import CreationLoadingModal from './components/CreationLoadingModal.vue';
 import ToastContainer, { ToastMessage } from './components/Toast.vue';
 import { notificationService } from './services/notificationService';
+import { actionLoadingState, runWithActionLoading } from './services/actionLoading';
 import { SentEmail } from './types';
 import { LogOut, X, User } from 'lucide-vue-next';
 
@@ -768,24 +769,24 @@ const removeToast = (id: string) => {
 };
 
 // Actions
-const isCreatingActivity = ref(false);
-const creatingActivityTitle = ref('');
-
 const handleAddActivity = async (newActivity: Activity) => {
   const normalizedNew = normalizeActivity(newActivity);
-  isCreatingActivity.value = true;
-  creatingActivityTitle.value = normalizedNew.title;
   activities.value.unshift(normalizedNew);
   try {
-    await saveActivityToDb(normalizedNew);
+    await runWithActionLoading(
+      {
+        title: 'Creating Activity...',
+        itemName: normalizedNew.title,
+        message: 'Saving the new activity to the database and updating your workspace. Please wait...',
+        tone: 'blue'
+      },
+      () => saveActivityToDb(normalizedNew)
+    );
   } catch (err: any) {
     console.error('[DB] Failed to save activity to PostgreSQL:', err);
     activities.value = activities.value.filter(a => a.id !== normalizedNew.id);
     addToast('Database Save Failed', err?.message || 'Could not save activity to PostgreSQL.', 'warning');
     return;
-  } finally {
-    isCreatingActivity.value = false;
-    creatingActivityTitle.value = '';
   }
 
   if (normalizedNew.designForm?.isCompleted) {
@@ -938,7 +939,15 @@ const handleImportActivities = (newBatch: Activity[]) => {
   activities.value = [...updatedOrgYearActs, ...otherActivities];
 
   // Persist imported activities strictly for the caller's organization
-  batchSaveActivitiesToDb(updatedOrgYearActs).catch((err) => {
+  runWithActionLoading(
+    {
+      title: 'Importing Action Plan...',
+      itemName: `${targetOrg} • ${targetFiscalYear}`,
+      message: `Saving ${updatedOrgYearActs.length} imported activities to the database. Please wait...`,
+      tone: 'blue'
+    },
+    () => batchSaveActivitiesToDb(updatedOrgYearActs)
+  ).catch((err) => {
     console.error('[DB] Failed to save imported activities to database:', err);
     addToast('Database Import Error', err?.message || 'Could not persist imported activities to database.', 'warning');
   });
@@ -1023,7 +1032,16 @@ const handleToggleStatus = (activityId: string) => {
   });
 
   if (updatedActivity) {
-    saveActivityToDb(updatedActivity).catch((err) => {
+    const actToSave = updatedActivity as Activity;
+    runWithActionLoading(
+      {
+        title: actToSave.status === 'Approved' ? 'Approving Activity...' : 'Updating Activity Status...',
+        itemName: actToSave.title,
+        message: 'Saving status update to the database. Please wait...',
+        tone: actToSave.status === 'Approved' ? 'emerald' : 'blue'
+      },
+      () => saveActivityToDb(actToSave)
+    ).catch((err) => {
       console.error('[DB] Failed to update activity status:', err);
       addToast('Database Sync Error', err?.message || 'Could not update activity status.', 'warning');
     });
@@ -1064,7 +1082,16 @@ const handleBatchSaveActivities = (batch: Activity[], skipBackendCrud = false, d
   activities.value = Array.from(map.values());
   persistActivitiesCache(activities.value);
   if (!skipBackendCrud) {
-    batchSaveActivitiesToDb(normBatch, Array.from(deletedSet)).catch(err => {
+    const totalChanged = normBatch.length + deletedSet.size;
+    runWithActionLoading(
+      {
+        title: 'Saving Action Plan...',
+        itemName: normBatch[0]?.orgId ? `${normBatch[0].orgId} Action Plan` : `${totalChanged} Activity Record(s)`,
+        message: 'Saving action plan changes to the database. Please wait...',
+        tone: 'blue'
+      },
+      () => batchSaveActivitiesToDb(normBatch, Array.from(deletedSet))
+    ).catch(err => {
       console.error('[DB] Failed to batch save activities:', err);
       addToast('Database Save Error', err?.message || 'Could not batch save Action Plan activities.', 'warning');
     });
@@ -1074,12 +1101,21 @@ const handleBatchSaveActivities = (batch: Activity[], skipBackendCrud = false, d
 const handleDeleteActivity = (activityId: string) => {
   if (!activityId) return;
   const previous = [...activities.value];
+  const targetAct = previous.find(a => a.id === activityId);
   activities.value = activities.value.filter(a => a.id !== activityId);
   if (selectedActivityForModal.value?.id === activityId) {
     selectedActivityForModal.value = null;
   }
   persistActivitiesCache(activities.value);
-  deleteActivityFromDb(activityId).catch(err => {
+  runWithActionLoading(
+    {
+      title: 'Deleting Activity...',
+      itemName: targetAct?.title || '',
+      message: 'Permanently removing activity from the database. Please wait...',
+      tone: 'rose'
+    },
+    () => deleteActivityFromDb(activityId)
+  ).catch(err => {
     activities.value = previous;
     persistActivitiesCache(activities.value);
     console.error('[DB] Failed to delete activity:', err);
@@ -1098,7 +1134,15 @@ const handleUpdateActivity = (updated: Activity, skipBackendCrud = false) => {
   }
   persistActivitiesCache(activities.value);
   if (!skipBackendCrud) {
-    saveActivityToDb(norm).catch((err) => {
+    runWithActionLoading(
+      {
+        title: 'Saving Activity...',
+        itemName: norm.title,
+        message: 'Saving activity updates to the database. Please wait...',
+        tone: 'blue'
+      },
+      () => saveActivityToDb(norm)
+    ).catch((err) => {
       console.error('[DB] Failed to update activity:', err);
       addToast('Database Sync Error', err?.message || 'Could not save activity changes to database.', 'warning');
     });
@@ -1195,7 +1239,15 @@ const handleCreateAccount = async (
   isSavingAccount.value = true;
   isCreatingAccount.value = true;
   try {
-    const res = await createUserAccountApi(account, plainPassword);
+    const res = await runWithActionLoading(
+      {
+        title: 'Creating User Account...',
+        itemName: account.name,
+        message: 'Securing credentials and saving the new account to the database. Please wait...',
+        tone: 'blue'
+      },
+      () => createUserAccountApi(account, plainPassword)
+    );
     if (!res.ok || !res.user) {
       addToast('Account Creation Failed', res.message || 'Unable to create user account in PostgreSQL.', 'error');
       return;
@@ -1223,9 +1275,18 @@ const handleCreateAccount = async (
 const handleUpdateAccount = async (updatedAcc: UserAccount, resetPassword?: string) => {
   isSavingAccount.value = true;
   try {
-    const res = await updateUserAccountApi(
-      sanitizeUserAccount(updatedAcc),
-      resetPassword ? { newPassword: resetPassword, mustChangePassword: true } : undefined
+    const res = await runWithActionLoading(
+      {
+        title: 'Saving User Account...',
+        itemName: updatedAcc.name,
+        message: 'Updating account details in the database. Please wait...',
+        tone: 'blue'
+      },
+      () =>
+        updateUserAccountApi(
+          sanitizeUserAccount(updatedAcc),
+          resetPassword ? { newPassword: resetPassword, mustChangePassword: true } : undefined
+        )
     );
     if (!res.ok) {
       addToast('Update Failed', res.message || 'Failed to update user account.', 'error');
@@ -1271,7 +1332,17 @@ const handleToggleAccountStatus = async (accountId: string) => {
   if (!acc) return;
 
   const targetStatus = !acc.isActive;
-  const res = await updateUserAccountApi({ ...acc, isActive: targetStatus });
+  const res = await runWithActionLoading(
+    {
+      title: targetStatus ? 'Activating Account...' : 'Deactivating Account...',
+      itemName: acc.name,
+      message: targetStatus
+        ? 'Activating user account in the database. Please wait...'
+        : 'Deactivating user account in the database. Please wait...',
+      tone: targetStatus ? 'emerald' : 'rose'
+    },
+    () => updateUserAccountApi({ ...acc, isActive: targetStatus })
+  );
   if (!res.ok) {
     addToast('Status Update Failed', res.message || 'Failed to update account status.', 'error');
     return;
@@ -1314,7 +1385,15 @@ const handleCreateFolder = async (folderData: Omit<ActionPlanFolder, 'id' | 'cre
   activeAdminFiscalYear.value = newFolder.fiscalYear;
   importTargetFiscalYear.value = newFolder.fiscalYear;
   try {
-    await saveActionPlanFolderToDb(newFolder);
+    await runWithActionLoading(
+      {
+        title: 'Creating Action Plan Folder...',
+        itemName: newFolder.fiscalYear,
+        message: 'Initializing fiscal year repository in the database. Please wait...',
+        tone: 'blue'
+      },
+      () => saveActionPlanFolderToDb(newFolder)
+    );
     addToast('Action Plan Folder Created', `Institutional repository for ${newFolder.fiscalYear} created successfully.`, 'success');
   } catch (err: any) {
     actionPlanFolders.value = prevFolders;
@@ -1335,7 +1414,15 @@ const handleDeleteFolder = async (fiscalYearOrId: string) => {
     importTargetFiscalYear.value = activeAdminFiscalYear.value;
   }
   try {
-    await deleteActionPlanFolderFromDb(fiscalYearOrId);
+    await runWithActionLoading(
+      {
+        title: 'Deleting Action Plan Folder...',
+        itemName: fiscalYearOrId,
+        message: 'Removing action plan folder from the database. Please wait...',
+        tone: 'rose'
+      },
+      () => deleteActionPlanFolderFromDb(fiscalYearOrId)
+    );
     addToast('Action Plan Folder Deleted', `Removed Action Plan folder "${fiscalYearOrId}".`, 'info');
   } catch (err: any) {
     actionPlanFolders.value = prevFolders;
@@ -1533,7 +1620,15 @@ const handleUpdateProfile = async (updatedData: Partial<UserAccount>) => {
       ...updatedData
     });
 
-    const res = await updateUserAccountApi(candidate);
+    const res = await runWithActionLoading(
+      {
+        title: 'Saving Profile...',
+        itemName: currentUser.value.name,
+        message: 'Updating your profile settings in the database. Please wait...',
+        tone: 'blue'
+      },
+      () => updateUserAccountApi(candidate)
+    );
     if (!res.ok || !res.user) {
       addToast('Profile Update Failed', res.message || 'Unable to save profile changes to the database.', 'error');
       return;
@@ -2078,12 +2173,13 @@ const handleOpenLandingRequested = () => {
     </div>
     </div>
 
-    <!-- Activity Creation Loading Modal -->
+    <!-- Global Action Loading Modal (All Create / Save / Confirm / Approve / Defer / Delete Decisions) -->
     <CreationLoadingModal
-      :is-open="isCreatingActivity"
-      title="Creating Activity..."
-      :item-name="creatingActivityTitle"
-      message="Saving the new activity to the database and updating your workspace. Please wait..."
+      :is-open="actionLoadingState.isOpen"
+      :title="actionLoadingState.title"
+      :item-name="actionLoadingState.itemName"
+      :message="actionLoadingState.message"
+      :tone="actionLoadingState.tone"
     />
 
     <!-- Floating Immediate Feedback Toasts -->
