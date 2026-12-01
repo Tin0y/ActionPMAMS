@@ -6848,8 +6848,40 @@ actionPlanController.delete("/:id", requireAdmin, async (req, res) => {
 
 // backend/controllers/OrganizationController.ts
 import { Router as Router3 } from "express";
+init_UserRepository();
+init_organizationUtils();
 init_AuthService();
 var organizationController = Router3();
+function resolvePresidentFromUsers(org) {
+  const users = userRepository.findAll();
+  const match = users.find((u) => {
+    if (u.isActive === false) return false;
+    const belongsToOrg = isSameOrg(u.orgId, org.id) || isSameOrg(u.orgId, org.acronym) || isSameOrg(u.actualOrg, org.id) || isSameOrg(u.actualOrg, org.acronym);
+    if (!belongsToOrg) return false;
+    const roleText = `${u.displayRole || ""} ${u.selectedRole || ""} ${u.role || ""}`.toLowerCase();
+    return roleText.includes("president") && !roleText.includes("vice");
+  });
+  return match?.name?.trim() || "";
+}
+organizationController.get("/public", (_req, res) => {
+  const orgs = organizationRepository.findAll().filter((org) => org.status !== "Inactive" && !["ADMIN", "COLLEGE"].includes((org.id || "").toUpperCase())).map((org) => ({
+    id: org.id,
+    acronym: org.acronym,
+    name: org.name,
+    description: org.description,
+    registeredNumber: org.registeredNumber,
+    status: org.status,
+    nature: org.nature,
+    president: resolvePresidentFromUsers(org)
+  }));
+  return res.status(200).json({
+    timestamp: (/* @__PURE__ */ new Date()).toISOString(),
+    status: 200,
+    success: true,
+    message: `Retrieved ${orgs.length} public student organizations`,
+    data: orgs
+  });
+});
 organizationController.use(requireAuth);
 function normalizeOrgCounts(org) {
   const membersList = Array.isArray(org.membersList) ? org.membersList : [];
@@ -6874,10 +6906,14 @@ organizationController.get("/", (req, res) => {
   if (rejectImpersonationAttempt(req, res)) return;
   const orgs = organizationRepository.findAll();
   const sanitizedOrgs = orgs.map((org) => {
+    const withDbPresident = {
+      ...org,
+      president: resolvePresidentFromUsers(org)
+    };
     if (canViewOrgPrivateData(req.authUser, org.id)) {
-      return normalizeOrgCounts(org);
+      return normalizeOrgCounts(withDbPresident);
     }
-    return sanitizeOrgForExternal(org);
+    return sanitizeOrgForExternal(withDbPresident);
   });
   const response = {
     timestamp: (/* @__PURE__ */ new Date()).toISOString(),

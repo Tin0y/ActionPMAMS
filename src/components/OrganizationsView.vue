@@ -2208,7 +2208,7 @@ const handleSaveNewOrg = async () => {
             </span>
             <div class="min-w-0 flex-1">
               <h4 class="text-sm font-bold text-slate-900 truncate">{{ deactivatingOrg.name }}</h4>
-              <p class="text-xs text-slate-500 truncate">President: {{ deactivatingOrg.president }} &bull; Reg: {{ deactivatingOrg.registeredNumber }}</p>
+              <p class="text-xs text-slate-500 truncate"><template v-if="deactivatingOrg.president">President: {{ deactivatingOrg.president }} &bull; </template>Reg: {{ deactivatingOrg.registeredNumber }}</p>
               <p class="text-[11px] text-slate-600 font-medium truncate">{{ deactivatingOrg.nature }}</p>
             </div>
           </div>

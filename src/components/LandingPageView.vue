@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { ref, computed, watch, nextTick } from 'vue';
+import { ref, computed, watch, nextTick, onMounted } from 'vue';
 import { 
   UserAccount, 
   UserRole, 
   OrgId, 
   OrganizationType,
+  StudentOrganization,
   formatUserRole
 } from '../types';
 import { 
@@ -16,7 +17,8 @@ import {
   getUserAssignedRoles,
   dedupeAssignedRoles,
   formatRoleLabel,
-  SYSTEM_ASSIGNABLE_ROLES
+  SYSTEM_ASSIGNABLE_ROLES,
+  resolveActiveStudentOrganizations
 } from '../utils/organizationUtils';
 import {
   loginWithCredentials,
@@ -355,6 +357,29 @@ const handleSignInAndStartPlanning = async () => {
     isSubmittingLogin.value = false;
   }
 };
+
+const publicOrganizations = ref<StudentOrganization[]>([]);
+
+onMounted(async () => {
+  try {
+    const res = await fetch('/api/organizations/public');
+    if (res.ok) {
+      const json = await res.json();
+      if (json?.success && Array.isArray(json.data) && json.data.length > 0) {
+        publicOrganizations.value = json.data;
+      }
+    }
+  } catch {
+    // Fallback to local cache if backend unavailable
+  }
+});
+
+const displayedOrganizations = computed<StudentOrganization[]>(() => {
+  if (publicOrganizations.value.length > 0) {
+    return resolveActiveStudentOrganizations(publicOrganizations.value);
+  }
+  return getActiveParentOrganizations();
+});
 </script>
 
 <template>
@@ -555,7 +580,7 @@ const handleSignInAndStartPlanning = async () => {
 
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <div 
-                v-for="org in getActiveParentOrganizations()" 
+                v-for="org in displayedOrganizations" 
                 :key="org.id"
                 class="p-5 rounded-2xl bg-slate-50/60 border border-slate-200 hover:border-blue-400 hover:bg-white transition-all flex flex-col justify-between group shadow-2xs hover:shadow-xs"
               >
@@ -582,7 +607,8 @@ const handleSignInAndStartPlanning = async () => {
                 </div>
 
                 <div class="mt-4 pt-3 border-t border-slate-200/80 flex items-center justify-between text-[11px] text-slate-500">
-                  <span>President: <strong class="text-slate-800">{{ org.president.split(' ')[0] }}</strong></span>
+                  <span v-if="org.president && org.president.trim()">President: <strong class="text-slate-800">{{ org.president }}</strong></span>
+                  <span v-else></span>
                   <span class="text-emerald-700 font-semibold">Active</span>
                 </div>
               </div>

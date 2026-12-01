@@ -1,7 +1,9 @@
-import { Router, Response } from 'express';
+import { Router, Request, Response } from 'express';
 import { organizationRepository } from '../repositories/OrganizationRepository';
+import { userRepository } from '../repositories/UserRepository';
 import { ApiResponse } from '../entities/types';
 import { StudentOrganization } from '../../src/types';
+import { isSameOrg } from '../../src/utils/organizationUtils';
 import {
   AuthenticatedRequest,
   requireAdmin,
@@ -15,7 +17,54 @@ import { recordAuditLog } from '../services/AuditService';
 
 export const organizationController = Router();
 
-// Protect all organization routes with authenticated session
+function resolvePresidentFromUsers(org: StudentOrganization): string {
+  const users = userRepository.findAll();
+  const match = users.find((u) => {
+    if (u.isActive === false) return false;
+    const belongsToOrg =
+      isSameOrg(u.orgId, org.id) ||
+      isSameOrg(u.orgId, org.acronym) ||
+      isSameOrg(u.actualOrg, org.id) ||
+      isSameOrg(u.actualOrg, org.acronym);
+    if (!belongsToOrg) return false;
+
+    const roleText = `${u.displayRole || ''} ${u.selectedRole || ''} ${u.role || ''}`.toLowerCase();
+    return roleText.includes('president') && !roleText.includes('vice');
+  });
+
+  return match?.name?.trim() || '';
+}
+
+/**
+ * GET /api/organizations/public
+ * Public read-only list of active organizations with DB-resolved President names.
+ * Excludes all sensitive member directories and attachments.
+ */
+organizationController.get('/public', (_req: Request, res: Response) => {
+  const orgs = organizationRepository
+    .findAll()
+    .filter((org) => org.status !== 'Inactive' && !['ADMIN', 'COLLEGE'].includes((org.id || '').toUpperCase()))
+    .map((org) => ({
+      id: org.id,
+      acronym: org.acronym,
+      name: org.name,
+      description: org.description,
+      registeredNumber: org.registeredNumber,
+      status: org.status,
+      nature: org.nature,
+      president: resolvePresidentFromUsers(org)
+    }));
+
+  return res.status(200).json({
+    timestamp: new Date().toISOString(),
+    status: 200,
+    success: true,
+    message: `Retrieved ${orgs.length} public student organizations`,
+    data: orgs
+  });
+});
+
+// Protect all other organization routes with authenticated session
 organizationController.use(requireAuth);
 
 function normalizeOrgCounts(org: StudentOrganization): StudentOrganization {
@@ -53,10 +102,14 @@ organizationController.get('/', (req: AuthenticatedRequest, res: Response) => {
 
   const orgs = organizationRepository.findAll();
   const sanitizedOrgs = orgs.map(org => {
+    const withDbPresident: StudentOrganization = {
+      ...org,
+      president: resolvePresidentFromUsers(org)
+    };
     if (canViewOrgPrivateData(req.authUser, org.id)) {
-      return normalizeOrgCounts(org);
+      return normalizeOrgCounts(withDbPresident);
     }
-    return sanitizeOrgForExternal(org);
+    return sanitizeOrgForExternal(withDbPresident);
   });
 
   const response: ApiResponse<any[]> = {
