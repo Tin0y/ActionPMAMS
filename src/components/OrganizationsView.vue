@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
+import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue';
 import { OrgId, StudentOrganization, OrganizationMember, OrganizationAttachment, Activity, UserAccount } from '../types';
 import { 
   Building2, 
@@ -36,6 +36,7 @@ import { ORGANIZATIONS, INITIAL_ORGANIZATIONS, ORG_COLORS, getOrgTheme, INITIAL_
 import OrgBadge from './OrgBadge.vue';
 import OrganizationProfileModal from './OrganizationProfileModal.vue';
 import AttachmentPreviewModal from './AttachmentPreviewModal.vue';
+import CreationLoadingModal from './CreationLoadingModal.vue';
 import { getOptionLabelsByCategory } from '../services/optionsService';
 import QuickAddOptionButton from './QuickAddOptionButton.vue';
 import { saveOrganizationToDb, subscribeToOrganizations, notifyOrganizationsUpdated, type Unsubscribe } from '../services/db';
@@ -724,6 +725,7 @@ const handleSaveOrg = async () => {
 // ==========================================
 const isCreateModalOpen = ref(false);
 const isCreatingOrg = ref(false);
+const creatingOrgName = ref('');
 const createFileInputRef = ref<HTMLInputElement | null>(null);
 const createOrgErrors = ref<Record<string, string>>({});
 
@@ -913,19 +915,23 @@ const handleSaveNewOrg = async () => {
   };
 
   isCreatingOrg.value = true;
+  creatingOrgName.value = `${newOrg.name} (${newOrg.acronym})`;
+  isCreateModalOpen.value = false;
   organizationsList.value.unshift(newOrg);
   persistOrganizations();
 
   try {
     await saveOrganizationToDb(newOrg);
+    await nextTick();
     emit('showToast', 'Organization Created', `"${newOrg.name}" (${newOrg.acronym}) registered successfully.`, 'success');
-    isCreateModalOpen.value = false;
   } catch (err: any) {
     organizationsList.value = organizationsList.value.filter(o => o.id !== newOrg.id);
     persistOrganizations();
+    isCreateModalOpen.value = true;
     emit('showToast', 'Create Failed', err?.message || 'Failed to save organization to database.', 'warning');
   } finally {
     isCreatingOrg.value = false;
+    creatingOrgName.value = '';
   }
 };
 </script>
@@ -2239,6 +2245,13 @@ const handleSaveNewOrg = async () => {
       :file-size="previewingOrgAttachment?.fileSize"
       :upload-date="previewingOrgAttachment?.uploadDate"
       @close="previewingOrgAttachment = null"
+    />
+
+    <CreationLoadingModal
+      :is-open="isCreatingOrg"
+      title="Creating Organization..."
+      :item-name="creatingOrgName"
+      message="Saving the organization to the database and updating the directory. Please wait..."
     />
   </div>
 </template>

@@ -47,6 +47,7 @@ import {
 } from '../utils/templateValidation';
 import ActivityReviewModal from './ActivityReviewModal.vue';
 import OrgBadge from './OrgBadge.vue';
+import CreationLoadingModal from './CreationLoadingModal.vue';
 import { 
   FolderPlus, 
   Folder, 
@@ -82,8 +83,7 @@ import {
   Filter,
   Tag,
   AlertCircle,
-  Info,
-  Loader2
+  Info
 } from 'lucide-vue-next';
 
 const props = defineProps<{
@@ -375,7 +375,11 @@ const handleOpenEditFyModal = (fy: FiscalYear) => {
   isCreateFyModalOpen.value = true;
 };
 
+const isCreatingFy = ref(false);
+const creatingFyName = ref('');
+
 const handleSaveFiscalYear = async () => {
+  if (isCreatingFy.value) return;
   if (!fyForm.value.name.trim()) {
     emit('showToast', 'Validation Error', 'Fiscal Year Name is required (e.g., FY 2028).', 'warning');
     return;
@@ -422,24 +426,37 @@ const handleSaveFiscalYear = async () => {
     updatedAt: new Date().toISOString()
   };
 
-  await saveFiscalYearToDb(fyData);
-
   if (!isEditingFy.value) {
-    // Ensure folder entry exists for repository (triggers a single clean toast via handleCreateFolder)
-    emit('createFolder', {
-      fiscalYear: normalizedName,
-      title: `Fiscal Year ${yearDigits} Strategic Action Plan Repository`,
-      theme: 'Advancing Academic Leadership, Climate Stewardship & Student Empowerment',
-      submissionDeadline: fyForm.value.submissionDeadline,
-      allocatedBudget: 0,
-      description: `Official master repository for storing and approving all organization activities for Fiscal Year ${yearDigits}.`,
-      status: fyForm.value.status === 'Open' ? 'Open' : (fyForm.value.status === 'Archived' ? 'Archived' : 'Locked'),
-      createdBy: 'System Administrator'
-    });
-  } else {
-    emit('showToast', 'Fiscal Year Updated', `${normalizedName} has been updated successfully.`, 'success');
+    isCreatingFy.value = true;
+    creatingFyName.value = normalizedName;
+    isCreateFyModalOpen.value = false;
+    try {
+      await saveFiscalYearToDb(fyData);
+      // Ensure folder entry exists for repository (triggers a single clean toast via handleCreateFolder)
+      emit('createFolder', {
+        fiscalYear: normalizedName,
+        title: `Fiscal Year ${yearDigits} Strategic Action Plan Repository`,
+        theme: 'Advancing Academic Leadership, Climate Stewardship & Student Empowerment',
+        submissionDeadline: fyForm.value.submissionDeadline,
+        allocatedBudget: 0,
+        description: `Official master repository for storing and approving all organization activities for Fiscal Year ${yearDigits}.`,
+        status: fyForm.value.status === 'Open' ? 'Open' : (fyForm.value.status === 'Archived' ? 'Archived' : 'Locked'),
+        createdBy: 'System Administrator'
+      });
+      loadLocalData();
+      await nextTick();
+    } catch (err: any) {
+      isCreateFyModalOpen.value = true;
+      emit('showToast', 'Create Failed', err?.message || 'Could not create fiscal year.', 'warning');
+    } finally {
+      isCreatingFy.value = false;
+      creatingFyName.value = '';
+    }
+    return;
   }
 
+  await saveFiscalYearToDb(fyData);
+  emit('showToast', 'Fiscal Year Updated', `${normalizedName} has been updated successfully.`, 'success');
   loadLocalData();
   isCreateFyModalOpen.value = false;
 };
@@ -2790,27 +2807,20 @@ const previewTotalBudget = computed(() => {
     </div>
 
     <!-- CREATING DRAFT TEMPLATE LOADING MODAL -->
-    <div
-      v-if="isCreatingTemplate"
-      class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50"
-      role="status"
-      aria-live="polite"
-    >
-      <div class="bg-white rounded-2xl max-w-sm w-full border border-slate-200 shadow-2xl p-6 text-center space-y-4 animate-in fade-in zoom-in-95 duration-150">
-        <div class="w-12 h-12 rounded-2xl bg-blue-50 border border-blue-200 text-blue-600 flex items-center justify-center mx-auto">
-          <Loader2 class="w-6 h-6 animate-spin" />
-        </div>
-        <div class="space-y-1.5">
-          <h3 class="text-base font-bold text-slate-900">Creating Draft Template...</h3>
-          <p v-if="creatingTemplateName" class="text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200/80 rounded-lg px-3 py-1 inline-block max-w-full truncate">
-            {{ creatingTemplateName }}
-          </p>
-          <p class="text-xs text-slate-500 leading-relaxed">
-            Saving your template to the database and preparing the Template Builder. Please wait...
-          </p>
-        </div>
-      </div>
-    </div>
+    <CreationLoadingModal
+      :is-open="isCreatingTemplate"
+      title="Creating Draft Template..."
+      :item-name="creatingTemplateName"
+      message="Saving your template to the database and preparing the Template Builder. Please wait..."
+    />
+
+    <!-- CREATING FISCAL YEAR LOADING MODAL -->
+    <CreationLoadingModal
+      :is-open="isCreatingFy"
+      title="Creating Fiscal Year..."
+      :item-name="creatingFyName"
+      message="Saving the fiscal year and initializing the repository. Please wait..."
+    />
   </div>
 
   <!-- Delete Fiscal Year Action Plan Confirmation Modal -->

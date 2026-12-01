@@ -31,6 +31,7 @@ import {
 import { ORGANIZATIONS, INITIAL_USER_ACCOUNTS } from '../data/initialData';
 import { isCustomAvatarUrl } from '../services/auth';
 import OrgSelectDropdown from './OrgSelectDropdown.vue';
+import CreationLoadingModal from './CreationLoadingModal.vue';
 
 const formatAccountCreatedDate = (dateStr?: string, userEmail?: string): string => {
   if (dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr.trim())) return dateStr.trim();
@@ -53,11 +54,13 @@ const props = withDefaults(
     activities?: Activity[];
     organizations?: StudentOrganization[];
     isSaving?: boolean;
+    isCreating?: boolean;
   }>(),
   {
     activities: () => [],
     organizations: () => [],
-    isSaving: false
+    isSaving: false,
+    isCreating: false
   }
 );
 
@@ -100,6 +103,7 @@ const selectedRoleFilter = ref<'ALL' | 'OSD' | 'DEAN' | 'ADVISER' | 'ORG' | 'ADM
 
 // Modals
 const isCreateModalOpen = ref(false);
+const creatingAccountName = ref('');
 const editingAccount = ref<UserAccount | null>(null);
 const viewingAccount = ref<UserAccount | null>(null);
 
@@ -316,6 +320,7 @@ const handleSaveCreate = () => {
   const subOrg = isDirectParent ? undefined : rawSubOrg;
 
   const fullName = `${createForm.value.firstName.trim()} ${createForm.value.lastName.trim()}`;
+  creatingAccountName.value = fullName;
   const submittedPassword = createForm.value.password;
   emit(
     'createAccount',
@@ -2124,5 +2129,12 @@ const cancelDeactivateAccount = () => {
 
       </div>
     </div>
+
+    <CreationLoadingModal
+      :is-open="Boolean(props.isCreating)"
+      title="Creating User Account..."
+      :item-name="creatingAccountName"
+      message="Securing credentials and saving the new account to the database. Please wait..."
+    />
   </div>
 </template>

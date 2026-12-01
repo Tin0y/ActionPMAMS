@@ -80,6 +80,7 @@ import CalendarModal from './components/CalendarModal.vue';
 import LandingPageView from './components/LandingPageView.vue';
 import ProfileSettingsModal from './components/ProfileSettingsModal.vue';
 import EmailInboxModal from './components/EmailInboxModal.vue';
+import CreationLoadingModal from './components/CreationLoadingModal.vue';
 import ToastContainer, { ToastMessage } from './components/Toast.vue';
 import { notificationService } from './services/notificationService';
 import { SentEmail } from './types';
@@ -767,14 +768,25 @@ const removeToast = (id: string) => {
 };
 
 // Actions
-const handleAddActivity = (newActivity: Activity) => {
+const isCreatingActivity = ref(false);
+const creatingActivityTitle = ref('');
+
+const handleAddActivity = async (newActivity: Activity) => {
   const normalizedNew = normalizeActivity(newActivity);
+  isCreatingActivity.value = true;
+  creatingActivityTitle.value = normalizedNew.title;
   activities.value.unshift(normalizedNew);
-  saveActivityToDb(normalizedNew).catch((err) => {
+  try {
+    await saveActivityToDb(normalizedNew);
+  } catch (err: any) {
     console.error('[DB] Failed to save activity to PostgreSQL:', err);
     activities.value = activities.value.filter(a => a.id !== normalizedNew.id);
     addToast('Database Save Failed', err?.message || 'Could not save activity to PostgreSQL.', 'warning');
-  });
+    return;
+  } finally {
+    isCreatingActivity.value = false;
+    creatingActivityTitle.value = '';
+  }
 
   if (normalizedNew.designForm?.isCompleted) {
     // Real-time notification & external Gmail dispatch to adviser and organization
@@ -1165,6 +1177,7 @@ const handleSelectOrgFilterFromView = (orgId: OrgId) => {
 
 // Admin Account actions (persisted via authenticated bcrypt backend endpoints)
 const isSavingAccount = ref(false);
+const isCreatingAccount = ref(false);
 
 const handleCreateAccount = async (
   newAcc: Omit<UserAccount, 'id' | 'createdDate'>,
@@ -1180,6 +1193,7 @@ const handleCreateAccount = async (
   });
 
   isSavingAccount.value = true;
+  isCreatingAccount.value = true;
   try {
     const res = await createUserAccountApi(account, plainPassword);
     if (!res.ok || !res.user) {
@@ -1202,6 +1216,7 @@ const handleCreateAccount = async (
     );
   } finally {
     isSavingAccount.value = false;
+    isCreatingAccount.value = false;
   }
 };
 
@@ -1867,6 +1882,7 @@ const handleOpenLandingRequested = () => {
             :activities="activities"
             :organizations="organizations"
             :is-saving="isSavingAccount"
+            :is-creating="isCreatingAccount"
             @create-account="handleCreateAccount"
             @update-account="handleUpdateAccount"
             @toggle-account-status="handleToggleAccountStatus"
@@ -2061,6 +2077,14 @@ const handleOpenLandingRequested = () => {
       </div>
     </div>
     </div>
+
+    <!-- Activity Creation Loading Modal -->
+    <CreationLoadingModal
+      :is-open="isCreatingActivity"
+      title="Creating Activity..."
+      :item-name="creatingActivityTitle"
+      message="Saving the new activity to the database and updating your workspace. Please wait..."
+    />
 
     <!-- Floating Immediate Feedback Toasts -->
     <ToastContainer :toasts="toasts" @dismiss="removeToast" />
