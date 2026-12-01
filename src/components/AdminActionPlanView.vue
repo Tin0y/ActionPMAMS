@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
+import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue';
 import { 
   ActionPlanFolder, 
   Activity, 
@@ -82,7 +82,8 @@ import {
   Filter,
   Tag,
   AlertCircle,
-  Info
+  Info,
+  Loader2
 } from 'lucide-vue-next';
 
 const props = defineProps<{
@@ -646,6 +647,9 @@ const selectedTemplateId = ref<string>('TEMPLATE-MSUN-DEFAULT');
 const isCreateTemplateModalOpen = ref(false);
 const isAddColumnModalOpen = ref(false);
 const isSavingTemplate = ref(false);
+const isCreatingTemplate = ref(false);
+const creatingTemplateId = ref<string | null>(null);
+const creatingTemplateName = ref('');
 
 const newTemplateForm = ref<{
   name: string;
@@ -723,7 +727,11 @@ const handleOpenCreateTemplateModal = () => {
 };
 
 const newTemplateNameValidation = computed(() =>
-  validateTemplateName(newTemplateForm.value.name, templates.value)
+  validateTemplateName(
+    newTemplateForm.value.name,
+    templates.value,
+    creatingTemplateId.value || undefined
+  )
 );
 
 const editableTemplateNameValidation = computed(() =>
@@ -731,7 +739,7 @@ const editableTemplateNameValidation = computed(() =>
 );
 
 const handleCreateNewTemplate = async () => {
-  if (isSavingTemplate.value) return;
+  if (isSavingTemplate.value || isCreatingTemplate.value) return;
   const check = newTemplateNameValidation.value;
   if (!check.valid) {
     emit('showToast', 'Validation Error', check.error || 'Invalid template name.', 'warning');
@@ -773,22 +781,37 @@ const handleCreateNewTemplate = async () => {
   };
 
   isSavingTemplate.value = true;
+  isCreatingTemplate.value = true;
+  creatingTemplateId.value = newId;
+  creatingTemplateName.value = trimmedName;
+  // Hide the form immediately and display the clean loading modal until persisted & ready
+  isCreateTemplateModalOpen.value = false;
+
   try {
-    await saveTemplateToDb(baseTpl);
+    const savedTpl = await saveTemplateToDb(baseTpl);
     loadLocalData();
-    selectedTemplateId.value = newId;
-    editableTemplate.value = JSON.parse(JSON.stringify(baseTpl));
-    isCreateTemplateModalOpen.value = false;
+    if (!templates.value.some(t => t.id === savedTpl.id)) {
+      templates.value = [savedTpl, ...templates.value];
+    }
+    selectedTemplateId.value = savedTpl.id;
+    editableTemplate.value = JSON.parse(JSON.stringify(savedTpl));
+    await nextTick();
     emit(
       'showToast',
       'Draft Template Created',
-      `"${baseTpl.name}" created as Draft. Customize columns and click Publish Template when ready.`,
+      `"${savedTpl.name}" created as Draft. Customize columns and click Publish Template when ready.`,
       'success'
     );
   } catch (err: any) {
+    await syncTemplatesWithBackend().catch(() => {});
+    loadLocalData();
+    isCreateTemplateModalOpen.value = true;
     emit('showToast', 'Create Failed', err?.message || 'Could not create template.', 'warning');
   } finally {
     isSavingTemplate.value = false;
+    isCreatingTemplate.value = false;
+    creatingTemplateId.value = null;
+    creatingTemplateName.value = '';
   }
 };
 
@@ -2671,7 +2694,7 @@ const previewTotalBudget = computed(() => {
     <div
       v-if="isCreateTemplateModalOpen"
       class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 overflow-y-auto"
-      @click.self="isCreateTemplateModalOpen = false"
+      @click.self="!isSavingTemplate && (isCreateTemplateModalOpen = false)"
     >
       <div class="bg-white rounded-2xl max-w-md w-full border border-slate-200 shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
         <div class="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50/80">
@@ -2686,8 +2709,9 @@ const previewTotalBudget = computed(() => {
           </div>
           <button
             type="button"
+            :disabled="isSavingTemplate"
             @click="isCreateTemplateModalOpen = false"
-            class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
+            class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <X class="w-5 h-5" />
           </button>
@@ -2702,11 +2726,12 @@ const previewTotalBudget = computed(() => {
               v-model="newTemplateForm.name"
               type="text"
               maxlength="120"
+              :disabled="isSavingTemplate"
               placeholder="e.g. FY 2028 Standard Plan of Activities"
-              class="w-full px-3 py-2 text-xs bg-slate-50 border rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:bg-white"
-              :class="newTemplateForm.name.length > 0 && !newTemplateNameValidation.valid ? 'border-rose-400 focus:ring-rose-500 bg-rose-50/40' : 'border-slate-300 focus:ring-blue-600'"
+              class="w-full px-3 py-2 text-xs bg-slate-50 border rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:bg-white disabled:opacity-60"
+              :class="!isCreatingTemplate && newTemplateForm.name.length > 0 && !newTemplateNameValidation.valid ? 'border-rose-400 focus:ring-rose-500 bg-rose-50/40' : 'border-slate-300 focus:ring-blue-600'"
             />
-            <p v-if="newTemplateForm.name.length > 0 && !newTemplateNameValidation.valid" class="text-[11px] font-semibold text-rose-600 mt-1">
+            <p v-if="!isCreatingTemplate && newTemplateForm.name.length > 0 && !newTemplateNameValidation.valid" class="text-[11px] font-semibold text-rose-600 mt-1">
               {{ newTemplateNameValidation.error }}
             </p>
             <p v-else class="text-[10px] text-slate-400 mt-1">
@@ -2719,8 +2744,9 @@ const previewTotalBudget = computed(() => {
             <input
               v-model="newTemplateForm.headerTitle"
               type="text"
+              :disabled="isSavingTemplate"
               placeholder="PLAN OF ACTIVITIES"
-              class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:bg-white"
+              class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:bg-white disabled:opacity-60"
             />
           </div>
 
@@ -2728,7 +2754,8 @@ const previewTotalBudget = computed(() => {
             <label class="block text-xs font-semibold text-slate-700 mb-1">Starting Column Layout</label>
             <select
               v-model="newTemplateForm.baseLayout"
-              class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-xl text-slate-800 cursor-pointer"
+              :disabled="isSavingTemplate"
+              class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-xl text-slate-800 cursor-pointer disabled:opacity-60"
             >
               <option value="standard">Standard MSUN Columns (Recommended)</option>
               <option value="current">Copy Columns from Current Template</option>
@@ -2736,7 +2763,7 @@ const previewTotalBudget = computed(() => {
             </select>
           </div>
 
-            <div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-800">
+          <div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-800">
             New templates are saved as <strong>Draft</strong>. Edit your header and columns freely, then click <strong>Publish Template</strong> when ready.
           </div>
         </div>
@@ -2744,8 +2771,9 @@ const previewTotalBudget = computed(() => {
         <div class="p-4 border-t border-slate-100 bg-slate-50 flex items-center justify-end gap-2">
           <button
             type="button"
+            :disabled="isSavingTemplate"
             @click="isCreateTemplateModalOpen = false"
-            class="btn-secondary btn-sm cursor-pointer"
+            class="btn-secondary btn-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             Cancel
           </button>
@@ -2757,6 +2785,29 @@ const previewTotalBudget = computed(() => {
           >
             {{ isSavingTemplate ? 'Creating...' : 'Create Draft Template' }}
           </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- CREATING DRAFT TEMPLATE LOADING MODAL -->
+    <div
+      v-if="isCreatingTemplate"
+      class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50"
+      role="status"
+      aria-live="polite"
+    >
+      <div class="bg-white rounded-2xl max-w-sm w-full border border-slate-200 shadow-2xl p-6 text-center space-y-4 animate-in fade-in zoom-in-95 duration-150">
+        <div class="w-12 h-12 rounded-2xl bg-blue-50 border border-blue-200 text-blue-600 flex items-center justify-center mx-auto">
+          <Loader2 class="w-6 h-6 animate-spin" />
+        </div>
+        <div class="space-y-1.5">
+          <h3 class="text-base font-bold text-slate-900">Creating Draft Template...</h3>
+          <p v-if="creatingTemplateName" class="text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200/80 rounded-lg px-3 py-1 inline-block max-w-full truncate">
+            {{ creatingTemplateName }}
+          </p>
+          <p class="text-xs text-slate-500 leading-relaxed">
+            Saving your template to the database and preparing the Template Builder. Please wait...
+          </p>
         </div>
       </div>
     </div>

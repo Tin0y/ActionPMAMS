@@ -1194,41 +1194,48 @@ export async function syncTemplatesWithBackend(): Promise<ActionPlanTemplate[]> 
   return getActionPlanTemplates();
 }
 
-export async function saveTemplateToDb(tpl: ActionPlanTemplate): Promise<void> {
+export async function saveTemplateToDb(tpl: ActionPlanTemplate): Promise<ActionPlanTemplate> {
   const previousList = getActionPlanTemplates();
   const nameCheck = validateTemplateName(tpl.name, previousList, tpl.id);
   if (!nameCheck.valid) {
     throw new Error(nameCheck.error || 'Invalid template name.');
   }
 
-  const list = [...previousList];
-  const idx = list.findIndex(t => t.id === tpl.id);
   const sanitized = sanitizeForFirestore({ ...tpl, name: nameCheck.normalizedName });
-  if (idx !== -1) {
-    list[idx] = sanitized;
-  } else {
-    list.unshift(sanitized);
+
+  const res = await apiSyncRequest('/api/templates', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(sanitized)
+  });
+
+  let savedTpl: ActionPlanTemplate = sanitized;
+  if (res) {
+    try {
+      const json = await res.json();
+      if (json?.data && json.data.id) {
+        savedTpl = json.data as ActionPlanTemplate;
+      }
+    } catch {
+      // Fall back to sanitized payload if response body cannot be parsed
+    }
   }
-  writeLS(LS_TEMPLATES, list);
+
+  const latestList = [...getActionPlanTemplates()];
+  const idx = latestList.findIndex(t => t.id === savedTpl.id);
+  if (idx !== -1) {
+    latestList[idx] = savedTpl;
+  } else {
+    latestList.unshift(savedTpl);
+  }
+  writeLS(LS_TEMPLATES, latestList);
   lastSyncTime.value = new Date();
 
   if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent('apmams:templates-updated', { detail: list }));
+    window.dispatchEvent(new CustomEvent('apmams:templates-updated', { detail: latestList }));
   }
 
-  try {
-    await apiSyncRequest('/api/templates', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(sanitized)
-    });
-  } catch (err) {
-    writeLS(LS_TEMPLATES, previousList);
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('apmams:templates-updated', { detail: previousList }));
-    }
-    throw err;
-  }
+  return savedTpl;
 }
 
 export async function duplicateTemplateInDb(templateId: string, newName?: string): Promise<ActionPlanTemplate | null> {
