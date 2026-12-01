@@ -254,36 +254,35 @@ const onOptionSaved = (opt: SystemDropdownOption) => {
 </script>
 
 <template>
-  <div class="h-full flex flex-col bg-slate-50 overflow-y-auto">
-    
+  <div class="space-y-6">
     <!-- Top Header Banner -->
-    <div class="bg-white border-b border-slate-200 px-6 py-5 shrink-0">
-      <div class="max-w-7xl mx-auto page-header">
+    <div class="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-6">
+      <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <div class="flex items-center gap-2 mb-1">
-            <span class="page-kicker uppercase tracking-wider text-[11px]">
+            <span class="text-xs font-bold text-blue-700 bg-blue-50 px-2.5 py-0.5 rounded-md border border-blue-200">
               System Administration
             </span>
           </div>
-          <h1 class="page-title flex items-center gap-2">
-            <span>Dropdown & Options Management</span>
+          <h2 class="page-title flex items-center gap-2">
+            <span>Options Management</span>
             <span
               class="info-cue"
-              title="Centralized database-driven configuration for all dropdowns, choices, and selection lists across the university system."
+              title="Centralized database-driven configuration for all options, choices, and selection lists across the university system."
             >
               <Info class="w-3.5 h-3.5" />
             </span>
-          </h1>
+          </h2>
         </div>
 
         <!-- Add Option Button -->
-        <div class="flex items-center gap-2.5">
+        <div class="flex items-center gap-3 shrink-0">
           <button
             type="button"
             @click="editingOption = null; isAddModalOpen = true"
-            class="px-4 py-2.5 bg-blue-900 hover:bg-blue-800 text-white rounded-xl text-xs font-bold transition shadow-md shadow-blue-900/20 flex items-center gap-2 cursor-pointer"
+            class="btn-primary flex items-center gap-2 cursor-pointer shadow-sm active:scale-95 transition-transform"
           >
-            <Plus class="w-4 h-4 stroke-[2.5]" />
+            <Plus class="w-4 h-4" />
             <span>Add New Option</span>
           </button>
         </div>
@@ -291,73 +290,67 @@ const onOptionSaved = (opt: SystemDropdownOption) => {
     </div>
 
     <!-- Database Offline Warning Banner -->
-    <div v-if="!isOptionsBackendSynced" class="max-w-7xl mx-auto w-full px-6 pt-4 shrink-0">
-      <div class="p-3.5 rounded-xl border bg-amber-50 border-amber-200 text-amber-900 text-xs font-bold flex items-center gap-2.5">
-        <AlertTriangle class="w-4 h-4 text-amber-600 shrink-0" />
-        <span>
-          Shared database offline (HTTP 503): option changes are currently cached in this browser only and will not appear on other devices until PostgreSQL / Supabase environment variables are configured in Vercel.
-        </span>
-      </div>
+    <div v-if="!isOptionsBackendSynced" class="p-3.5 rounded-2xl border bg-amber-50 border-amber-200 text-amber-900 text-xs font-bold flex items-center gap-2.5">
+      <AlertTriangle class="w-4 h-4 text-amber-600 shrink-0" />
+      <span>
+        Shared database offline (HTTP 503): option changes are currently cached in this browser only and will not appear on other devices until PostgreSQL / Supabase environment variables are configured in Vercel.
+      </span>
     </div>
 
     <!-- Alert / Feedback Notification -->
-    <div v-if="feedbackMessage" class="max-w-7xl mx-auto w-full px-6 pt-4 shrink-0">
-      <div
-        class="p-3.5 rounded-xl border text-xs font-bold flex items-center justify-between animate-in fade-in slide-in-from-top-2"
-        :class="{
-          'bg-emerald-50 border-emerald-200 text-emerald-800': feedbackMessage.type === 'success',
-          'bg-rose-50 border-rose-200 text-rose-800': feedbackMessage.type === 'error',
-          'bg-blue-50 border-blue-200 text-blue-800': feedbackMessage.type === 'info'
-        }"
-      >
-        <div class="flex items-center gap-2">
-          <CheckCircle2 v-if="feedbackMessage.type === 'success'" class="w-4 h-4 text-emerald-600 shrink-0" />
-          <AlertTriangle v-else-if="feedbackMessage.type === 'error'" class="w-4 h-4 text-rose-600 shrink-0" />
-          <Info v-else class="w-4 h-4 text-blue-600 shrink-0" />
-          <span>{{ feedbackMessage.text }}</span>
-        </div>
-        <button @click="feedbackMessage = null" class="text-slate-400 hover:text-slate-700">
-          <X class="w-4 h-4" />
+    <div
+      v-if="feedbackMessage"
+      class="p-3.5 rounded-2xl border text-xs font-bold flex items-center justify-between animate-in fade-in slide-in-from-top-2"
+      :class="{
+        'bg-emerald-50 border-emerald-200 text-emerald-800': feedbackMessage.type === 'success',
+        'bg-rose-50 border-rose-200 text-rose-800': feedbackMessage.type === 'error',
+        'bg-blue-50 border-blue-200 text-blue-800': feedbackMessage.type === 'info'
+      }"
+    >
+      <div class="flex items-center gap-2">
+        <CheckCircle2 v-if="feedbackMessage.type === 'success'" class="w-4 h-4 text-emerald-600 shrink-0" />
+        <AlertTriangle v-else-if="feedbackMessage.type === 'error'" class="w-4 h-4 text-rose-600 shrink-0" />
+        <Info v-else class="w-4 h-4 text-blue-600 shrink-0" />
+        <span>{{ feedbackMessage.text }}</span>
+      </div>
+      <button @click="feedbackMessage = null" class="text-slate-400 hover:text-slate-700 cursor-pointer">
+        <X class="w-4 h-4" />
+      </button>
+    </div>
+
+    <!-- Category Filter Pills Bar -->
+    <div class="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs space-y-2.5">
+      <div class="flex items-center justify-between px-1">
+        <span class="text-xs font-bold text-slate-700 uppercase tracking-wider">Select Category:</span>
+        <span class="text-[11px] text-slate-400">{{ filteredOptions.length }} options shown</span>
+      </div>
+
+      <div class="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-thin">
+        <button
+          type="button"
+          @click="activeCategoryFilter = 'ALL'"
+          class="px-3 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer shrink-0"
+          :class="activeCategoryFilter === 'ALL' ? 'bg-blue-600 text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'"
+        >
+          All Categories ({{ totalOptionsCount }})
+        </button>
+
+        <button
+          v-for="cat in OPTION_CATEGORIES"
+          :key="cat.key"
+          type="button"
+          @click="activeCategoryFilter = cat.key"
+          class="px-3 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer shrink-0 flex items-center gap-1.5"
+          :class="activeCategoryFilter === cat.key ? 'bg-blue-600 text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'"
+        >
+          <span>{{ cat.name }}</span>
+          <span class="text-[10px] opacity-75">({{ systemOptions.filter(o => o.category === cat.key).length }})</span>
         </button>
       </div>
     </div>
 
-    <!-- Main Content Area -->
-    <div class="max-w-7xl mx-auto w-full px-6 py-6 space-y-6 flex-1">
-      
-      <!-- Category Filter Pills Bar -->
-      <div class="bg-white p-3 rounded-2xl border border-slate-200 shadow-2xs space-y-2">
-        <div class="flex items-center justify-between px-1">
-          <span class="text-xs font-bold text-slate-700 uppercase tracking-wider">Select Category:</span>
-          <span class="text-[11px] text-slate-400">{{ filteredOptions.length }} options shown</span>
-        </div>
-
-        <div class="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-thin">
-          <button
-            type="button"
-            @click="activeCategoryFilter = 'ALL'"
-            class="px-3 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer shrink-0"
-            :class="activeCategoryFilter === 'ALL' ? 'bg-blue-900 text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'"
-          >
-            All Categories ({{ totalOptionsCount }})
-          </button>
-
-          <button
-            v-for="cat in OPTION_CATEGORIES"
-            :key="cat.key"
-            type="button"
-            @click="activeCategoryFilter = cat.key"
-            class="px-3 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer shrink-0 flex items-center gap-1.5"
-            :class="activeCategoryFilter === cat.key ? 'bg-blue-900 text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'"
-          >
-            <span>{{ cat.name }}</span>
-            <span class="text-[10px] opacity-75">({{ systemOptions.filter(o => o.category === cat.key).length }})</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- Filter & Search Toolbar -->
-      <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs flex flex-col sm:flex-row items-center justify-between gap-3">
+    <!-- Filter & Search Toolbar -->
+    <div class="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs flex flex-col sm:flex-row items-center justify-between gap-3">
         <!-- Search Input (Expanded/Stretched to fill available space consistent with other views) -->
         <div class="relative flex-1 w-full">
           <Search class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -411,7 +404,7 @@ const onOptionSaved = (opt: SystemDropdownOption) => {
       </div>
 
       <!-- Options Table -->
-      <div class="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+      <div class="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden">
         <div class="overflow-x-auto">
           <table class="w-full min-w-[960px] table-fixed text-left text-xs">
             <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold uppercase tracking-wider text-[11px]">
@@ -440,7 +433,7 @@ const onOptionSaved = (opt: SystemDropdownOption) => {
                         @click="handleMoveUp(opt)"
                         :disabled="isFirstInCategory(opt)"
                         title="Move Up"
-                        class="p-0.5 text-slate-400 hover:text-blue-900 hover:bg-slate-100 rounded disabled:opacity-20 disabled:hover:bg-transparent disabled:cursor-not-allowed cursor-pointer transition-colors"
+                        class="p-0.5 text-slate-400 hover:text-blue-600 hover:bg-slate-100 rounded disabled:opacity-20 disabled:hover:bg-transparent disabled:cursor-not-allowed cursor-pointer transition-colors"
                       >
                         <ArrowUp class="w-3 h-3" />
                       </button>
@@ -449,7 +442,7 @@ const onOptionSaved = (opt: SystemDropdownOption) => {
                         @click="handleMoveDown(opt)"
                         :disabled="isLastInCategory(opt)"
                         title="Move Down"
-                        class="p-0.5 text-slate-400 hover:text-blue-900 hover:bg-slate-100 rounded disabled:opacity-20 disabled:hover:bg-transparent disabled:cursor-not-allowed cursor-pointer transition-colors"
+                        class="p-0.5 text-slate-400 hover:text-blue-600 hover:bg-slate-100 rounded disabled:opacity-20 disabled:hover:bg-transparent disabled:cursor-not-allowed cursor-pointer transition-colors"
                       >
                         <ArrowDown class="w-3 h-3" />
                       </button>
@@ -578,7 +571,7 @@ const onOptionSaved = (opt: SystemDropdownOption) => {
               <tr v-if="filteredOptions.length === 0">
                 <td colspan="6" class="py-12 text-center text-slate-400">
                   <Sliders class="w-8 h-8 mx-auto mb-2 text-slate-300" />
-                  <p class="font-bold text-slate-600 text-sm">No dropdown options found</p>
+                  <p class="font-bold text-slate-600 text-sm">No options found</p>
                   <p class="text-xs text-slate-400 mt-0.5">Try adjusting your category filter or search keywords.</p>
                 </td>
               </tr>
@@ -586,8 +579,6 @@ const onOptionSaved = (opt: SystemDropdownOption) => {
           </table>
         </div>
       </div>
-
-    </div>
 
     <!-- Add / Edit Option Modal -->
     <AddOptionModal

@@ -117,7 +117,7 @@ const handleSave = async () => {
           </div>
           <div>
             <h3 class="text-sm font-black tracking-tight">
-              {{ isEditing ? 'Edit Dropdown Option' : 'Add New Option' }}
+              {{ isEditing ? 'Edit Option' : 'Add New Option' }}
             </h3>
             <p class="text-[11px] text-blue-100/80">
               {{ isEditing ? 'Update option in' : 'Create new option for' }} <strong class="text-white">{{ resolvedCategoryName }}</strong>
@@ -202,7 +202,7 @@ const handleSave = async () => {
               <input
                 type="checkbox"
                 v-model="isActive"
-                class="w-4 h-4 text-blue-900 rounded border-slate-300 focus:ring-blue-600"
+                class="w-4 h-4 text-blue-600 rounded border-slate-300 focus:ring-blue-600"
               />
               <span class="text-xs font-bold text-slate-700">Active Status</span>
             </label>
@@ -218,14 +218,14 @@ const handleSave = async () => {
           <button
             type="button"
             @click="emit('close')"
-            class="px-4 py-2 font-bold text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-xl transition cursor-pointer"
+            class="btn-secondary cursor-pointer"
           >
             Cancel
           </button>
           <button
             type="submit"
             :disabled="isSubmitting"
-            class="px-4 py-2 font-bold text-white bg-blue-900 hover:bg-blue-800 rounded-xl transition shadow-md shadow-blue-900/20 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            class="btn-primary flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
           >
             <Check class="w-4 h-4" />
             <span>{{ isSubmitting ? 'Saving...' : (isEditing ? 'Save Changes' : 'Save Option') }}</span>
