@@ -917,7 +917,12 @@ const handlePublishTemplate = async () => {
   }
 };
 
-const handleDeleteTemplate = async (templateId: string) => {
+const isDeleteTemplateModalOpen = ref(false);
+const templateToDelete = ref<ActionPlanTemplate | null>(null);
+const templateDeleteAssignedFyName = ref<string | null>(null);
+const isDeletingTemplate = ref(false);
+
+const handleDeleteTemplate = (templateId: string) => {
   const target = templates.value.find(t => t.id === templateId);
   if (!target) return;
 
@@ -926,24 +931,37 @@ const handleDeleteTemplate = async (templateId: string) => {
     return;
   }
 
-  // Check if assigned to any fiscal year
   const assignedFy = fiscalYears.value.find(fy => fy.templateId === templateId);
-  const promptMsg = assignedFy
-    ? `Template "${target.name}" is currently assigned to ${assignedFy.name}. Are you sure you want to permanently delete it?`
-    : `Are you sure you want to permanently delete template "${target.name}"? This action cannot be undone.`;
+  templateToDelete.value = target;
+  templateDeleteAssignedFyName.value = assignedFy ? assignedFy.name : null;
+  isDeleteTemplateModalOpen.value = true;
+};
 
-  if (!confirm(promptMsg)) {
-    return;
-  }
+const closeDeleteTemplateModal = () => {
+  if (isDeletingTemplate.value) return;
+  isDeleteTemplateModalOpen.value = false;
+  templateToDelete.value = null;
+  templateDeleteAssignedFyName.value = null;
+};
 
+const confirmDeleteTemplate = async () => {
+  if (!templateToDelete.value || isDeletingTemplate.value) return;
+  const target = templateToDelete.value;
+
+  isDeletingTemplate.value = true;
   try {
-    await deleteTemplateFromDb(templateId);
+    await deleteTemplateFromDb(target.id);
     loadLocalData();
     const nextTemplate = templates.value[0] || DEFAULT_MSUN_ACTION_PLAN_TEMPLATE;
     selectedTemplateId.value = nextTemplate.id;
+    isDeleteTemplateModalOpen.value = false;
+    templateToDelete.value = null;
+    templateDeleteAssignedFyName.value = null;
     emit('showToast', 'Template Deleted', `Template "${target.name}" was permanently removed.`, 'info');
   } catch (err: any) {
-    emit('showToast', 'Delete Failed', err.message || 'Could not delete template.', 'warning');
+    emit('showToast', 'Delete Failed', err?.message || 'Could not delete template.', 'warning');
+  } finally {
+    isDeletingTemplate.value = false;
   }
 };
 
@@ -2880,6 +2898,87 @@ const previewTotalBudget = computed(() => {
         >
           <Trash2 class="w-3.5 h-3.5" />
           <span>Yes, Delete Folder</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Delete Template Confirmation Modal -->
+  <div
+    v-if="isDeleteTemplateModalOpen && templateToDelete"
+    class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200"
+    @click.self="closeDeleteTemplateModal"
+  >
+    <div class="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-slate-200 overflow-hidden transform transition-all">
+      <div class="p-5 border-b border-slate-100 flex items-center justify-between bg-rose-50/60">
+        <div class="flex items-center gap-2 text-rose-700">
+          <div class="w-8 h-8 rounded-lg bg-rose-100 flex items-center justify-center">
+            <Trash2 class="w-4 h-4 text-rose-600" />
+          </div>
+          <div>
+            <h3 class="text-sm font-bold text-slate-900">Delete Action Plan Template</h3>
+            <p class="text-[11px] text-slate-500 font-medium">Permanently remove custom template</p>
+          </div>
+        </div>
+        <button
+          type="button"
+          :disabled="isDeletingTemplate"
+          @click="closeDeleteTemplateModal"
+          class="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+        >
+          <X class="w-4 h-4" />
+        </button>
+      </div>
+
+      <div class="p-6 space-y-3">
+        <p class="text-xs text-slate-600 leading-relaxed">
+          Are you sure you want to permanently delete the template
+          <strong class="text-slate-900 font-bold">"{{ templateToDelete.name }}"</strong>?
+        </p>
+
+        <div
+          v-if="templateDeleteAssignedFyName"
+          class="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800 space-y-1"
+        >
+          <div class="font-bold flex items-center gap-1.5 text-amber-900">
+            <AlertTriangle class="w-3.5 h-3.5 text-amber-600 shrink-0" />
+            <span>Assigned to {{ templateDeleteAssignedFyName }}</span>
+          </div>
+          <p class="text-[11px] text-amber-700">
+            This template is currently assigned to <strong>{{ templateDeleteAssignedFyName }}</strong>. Deleting it cannot be undone.
+          </p>
+        </div>
+
+        <div
+          v-else
+          class="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800 space-y-1"
+        >
+          <div class="font-bold flex items-center gap-1.5 text-amber-900">
+            <span>Permanent Removal Warning</span>
+          </div>
+          <p class="text-[11px] text-amber-700">
+            This template and its custom column configuration will be permanently removed. This action cannot be undone.
+          </p>
+        </div>
+      </div>
+
+      <div class="p-4 border-t border-slate-100 bg-slate-50 flex items-center justify-end gap-2">
+        <button
+          type="button"
+          :disabled="isDeletingTemplate"
+          @click="closeDeleteTemplateModal"
+          class="btn-secondary btn-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          :disabled="isDeletingTemplate"
+          @click="confirmDeleteTemplate"
+          class="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white transition-colors cursor-pointer shadow-xs flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          <Trash2 class="w-3.5 h-3.5" />
+          <span>{{ isDeletingTemplate ? 'Deleting...' : 'Yes, Delete Template' }}</span>
         </button>
       </div>
     </div>
