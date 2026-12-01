@@ -3273,7 +3273,10 @@ var ActivityRepository = class {
           ${sqlText(String(toPersist.venue || toPersist.designForm?.venue || "MSU Naawan Campus").slice(0, 255))},
           ${sqlEscape(startDate)}::date,
           ${sqlEscape(endDate)}::date,
-          ${Math.max(0, Math.floor(Number(toPersist.targetParticipants || 50)))},
+          ${(() => {
+      const p = parseInt(String(toPersist.targetParticipants ?? 50), 10);
+      return Number.isFinite(p) ? Math.max(0, p) : 50;
+    })()},
           ${sqlEscape(String(toPersist.status || "Draft").slice(0, 50))},
           ${progressPercent},
           v_creator_id,
