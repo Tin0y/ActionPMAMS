@@ -46,6 +46,7 @@ import {
 import { exportActionPlanToExcel, ActionPlanReportType } from '../utils/actionPlanReports';
 import { apiService } from '../services/api';
 import { isActionPlanActivityApproved } from '../utils/activityVisibility';
+import { isDeferredActivity } from '../utils/workflowTransitions';
 import { buildDraftKey, clearLocalDraft } from '../utils/draftStorage';
 import { saveActivityToDb, getActionPlanTemplates, getFiscalYears, syncTemplatesWithBackend, readLS, writeLS, LS_ACTIVITIES, notifyActivitiesUpdated, subscribeToOrganizations, type Unsubscribe } from '../services/db';
 import { getOptionLabelsByCategory } from '../services/optionsService';
@@ -721,13 +722,17 @@ const currentSectionActivities = computed(() => {
   }
 });
 
-// Budget computations
+// Budget computations (deferred plans are excluded from total budget)
 const proposedBudgetTotal = computed(() => {
-  return proposedActivities.value.reduce((sum, act) => sum + getActivityTotalBudget(act), 0);
+  return proposedActivities.value
+    .filter(act => !isDeferredActivity(act))
+    .reduce((sum, act) => sum + getActivityTotalBudget(act), 0);
 });
 
 const approvedBudgetTotal = computed(() => {
-  return approvedActivities.value.reduce((sum, act) => sum + getActivityTotalBudget(act), 0);
+  return approvedActivities.value
+    .filter(act => !isDeferredActivity(act))
+    .reduce((sum, act) => sum + getActivityTotalBudget(act), 0);
 });
 
 // Finalization rule check: Cannot be finalized while activities remain unresolved
@@ -851,9 +856,11 @@ const currentSectionFooterLabel = computed(() => {
   }
 });
 
-// Total budget sum for the current screen's active section (Proposed, Approved, Rejected, or Historical)
+// Total budget sum for the current screen's active section (deferred plans excluded)
 const totalAllocatedBudget = computed(() => {
-  return currentSectionActivities.value.reduce((sum, act) => sum + getActivityTotalBudget(act), 0);
+  return currentSectionActivities.value
+    .filter(act => !isDeferredActivity(act))
+    .reduce((sum, act) => sum + getActivityTotalBudget(act), 0);
 });
 
 const viewMode = ref<'table' | 'cards'>(typeof window !== 'undefined' && window.innerWidth < 768 ? 'cards' : 'table');

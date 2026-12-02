@@ -25,6 +25,7 @@ import { UserAccount, StudentOrganization } from '../types';
 import { ORGANIZATIONS, ORG_COLORS, isActivityVisibleForUser } from '../data/initialData';
 import { isSameOrg, resolveActiveStudentOrganizations } from '../utils/organizationUtils';
 import { subscribeToOrganizations, type Unsubscribe } from '../services/db';
+import { isDeferredActivity } from '../utils/workflowTransitions';
 
 const props = withDefaults(
   defineProps<{
@@ -103,11 +104,15 @@ const approvedActivities = computed(() => {
 });
 
 const totalBudget = computed(() => {
-  return props.activities.reduce((sum, a) => sum + a.budget, 0);
+  return props.activities
+    .filter(a => !isDeferredActivity(a))
+    .reduce((sum, a) => sum + (a.budget || 0), 0);
 });
 
 const pendingBudget = computed(() => {
-  return pendingActivities.value.reduce((sum, a) => sum + a.budget, 0);
+  return pendingActivities.value
+    .filter(a => !isDeferredActivity(a))
+    .reduce((sum, a) => sum + (a.budget || 0), 0);
 });
 
 // Calendar State
@@ -195,7 +200,9 @@ const orgMonitoringData = computed(() => {
     const approved = orgActivities.filter(a => a.status === 'Approved').length;
     const pending = orgActivities.filter(a => a.status === 'Pending').length;
     const total = orgActivities.length;
-    const budget = orgActivities.reduce((s, a) => s + a.budget, 0);
+    const budget = orgActivities
+      .filter(a => !isDeferredActivity(a))
+      .reduce((s, a) => s + (a.budget || 0), 0);
 
     return {
       ...org,

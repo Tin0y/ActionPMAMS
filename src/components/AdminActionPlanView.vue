@@ -35,6 +35,7 @@ import {
 } from '../services/db';
 import { isSameOrg, isMatchingFiscalYear, getFiscalYearDigits } from '../utils/organizationUtils';
 import { isActionPlanActivityApproved, isActivityRejectedStatus } from '../utils/activityVisibility';
+import { isDeferredActivity } from '../utils/workflowTransitions';
 import {
   buildDraftTemplatePayload,
   buildPublishedTemplatePayload,
@@ -209,13 +210,17 @@ const getFiscalYearStats = (fyName: string) => {
   ).length;
   const deferred = acts.filter(a => a.approvalStatus === 'Deferred' || a.status === 'DEFERRED').length;
   const rejected = acts.filter(a => a.approvalStatus === 'Rejected' || a.status === 'Rejected' || a.actionPlanStatus === 'Rejected').length;
-  const proposedBudget = acts.reduce((sum, a) => sum + (Number(a.budget || a.totalBudget || a.amount) || 0), 0);
+  const proposedBudget = acts
+    .filter(a => !isDeferredActivity(a))
+    .reduce((sum, a) => sum + (Number(a.budget || a.totalBudget || a.amount) || 0), 0);
   const approvedBudget = acts
     .filter(a => 
-      a.approvalStatus === 'Fully Approved' || 
-      a.status === 'Approved' ||
-      a.actionPlanStatus === 'Approved' ||
-      a.workflowStatus === 'COMPLETED'
+      !isDeferredActivity(a) && (
+        a.approvalStatus === 'Fully Approved' || 
+        a.status === 'Approved' ||
+        a.actionPlanStatus === 'Approved' ||
+        a.workflowStatus === 'COMPLETED'
+      )
     )
     .reduce((sum, a) => sum + (Number(a.budget || a.totalBudget || a.amount) || 0), 0);
   return { total, fullyApproved, pending, deferred, rejected, proposedBudget, approvedBudget };
@@ -242,9 +247,11 @@ const organizationSummaries = computed(() => {
     const rejected = orgActs.filter(a => isActivityRejectedStatus(a)).length;
     const fullyApproved = orgActs.filter(a => isActionPlanActivityApproved(a)).length;
     const pending = orgActs.filter(a => !isActionPlanActivityApproved(a) && !isActivityRejectedStatus(a) && a.approvalStatus !== 'Deferred' && a.status !== 'DEFERRED' && a.status !== 'DEFERRED FOR REVISION').length;
-    const proposedBudget = orgActs.reduce((sum, a) => sum + (Number(a.budget || a.totalBudget || a.amount) || 0), 0);
+    const proposedBudget = orgActs
+      .filter(a => !isDeferredActivity(a))
+      .reduce((sum, a) => sum + (Number(a.budget || a.totalBudget || a.amount) || 0), 0);
     const approvedBudget = orgActs
-      .filter(a => isActionPlanActivityApproved(a))
+      .filter(a => !isDeferredActivity(a) && isActionPlanActivityApproved(a))
       .reduce((sum, a) => sum + (Number(a.budget || a.totalBudget || a.amount) || 0), 0);
 
     return {
@@ -658,7 +665,9 @@ const organizationPlans = computed<OrganizationFiscalYearPlan[]>(() => {
 
       const proposedBudget = proposedActivities.reduce((sum, a) => sum + (a.budget || a.amount || 0), 0);
       const approvedBudget = approvedActivities.reduce((sum, a) => sum + (a.budget || a.amount || 0), 0);
-      const totalBudget = orgActs.reduce((sum, a) => sum + (a.budget || a.amount || 0), 0);
+      const totalBudget = orgActs
+        .filter(a => !isDeferredActivity(a))
+        .reduce((sum, a) => sum + (a.budget || a.amount || 0), 0);
 
       let status: 'Draft' | 'Submitted' | 'Under Review' | 'Approved' | 'Revision Requested' = 'Draft';
       if (approvedActivities.length > 0 && proposedActivities.length === 0) {

@@ -6,6 +6,7 @@ import { canonicalOrgId, isSameOrg } from './organizationUtils';
 import { isActionPlanActivityApproved } from './activityVisibility';
 import { getMonthNumberFromLabel, resolveActivityDates } from './activityDate';
 import { formatLineItemBudgetText } from './budgetFormat';
+import { isDeferredActivity } from './workflowTransitions';
 
 function escapeXml(unsafe: string | number | null | undefined): string {
   if (unsafe === null || unsafe === undefined) return '';
@@ -333,7 +334,9 @@ export async function exportActionPlanToExcel(options: ActionPlanExportOptions):
   exportActivities.forEach((act, idx) => {
     const rNum = 6 + idx;
     const budgetVal = Number(act.budget || act.totalBudget || act.amount || 0);
-    totalBudget += budgetVal;
+    if (!isDeferredActivity(act)) {
+      totalBudget += budgetVal;
+    }
 
     const month = act.timeframeMonth || (act.startDate ? new Date(act.startDate).toLocaleString('en-US', { month: 'long' }) : 'Annual');
     const week = act.timeframeWeek || '1st Week';
@@ -369,11 +372,16 @@ export async function exportActionPlanToExcel(options: ActionPlanExportOptions):
   mergeList.push(`A${totalRowNum}:J${totalRowNum}`);
   mergeList.push(`L${totalRowNum}:M${totalRowNum}`);
 
+  const hasDeferredInExport = exportActivities.some(act => isDeferredActivity(act));
+  const totalBudgetCellXml = hasDeferredInExport
+    ? `<c r="K${totalRowNum}" s="8"><v>${totalBudget}</v></c>`
+    : `<c r="K${totalRowNum}" s="8"><f>SUM(K6:K${totalRowNum - 1})</f><v>${totalBudget}</v></c>`;
+
   // Summary / Total Row
   rowXmls += `<row r="${totalRowNum}" ht="24" customHeight="1">
     <c r="A${totalRowNum}" t="inlineStr" s="7"><is><t>Total Projected Budget (excluding office supplies, allowances and wages)</t></is></c>
     ${['B','C','D','E','F','G','H','I','J'].map(c => `<c r="${c}${totalRowNum}" s="7"/>`).join('')}
-    <c r="K${totalRowNum}" s="8"><f>SUM(K6:K${totalRowNum - 1})</f><v>${totalBudget}</v></c>
+    ${totalBudgetCellXml}
     <c r="L${totalRowNum}" t="inlineStr" s="9"><is><t>Organizational &amp; OSD Funds</t></is></c>
     <c r="M${totalRowNum}" s="9"/>
   </row>`;
@@ -619,7 +627,9 @@ export async function exportActionPlanToPdf(options: ActionPlanExportOptions): P
     const lineHeight = 3.3;
 
     for (const act of exportActivities) {
-      totalBudget += Number(act.budget || act.totalBudget || act.amount || 0);
+      if (!isDeferredActivity(act)) {
+        totalBudget += Number(act.budget || act.totalBudget || act.amount || 0);
+      }
       const rowValues = buildPdfRowValues(act, includeStatus);
 
       doc.setFont('helvetica', 'normal');
@@ -752,7 +762,9 @@ export function printActionPlanReport(options: ActionPlanExportOptions): void {
 
   const yearNum = (fiscalYear.match(/\d{4}/) || ['2027'])[0];
   const fullOrgHeader = getOfficialOrgHeader(orgName || orgId);
-  const totalBudget = exportActivities.reduce((sum, a) => sum + Number(a.budget || a.totalBudget || a.amount || 0), 0);
+  const totalBudget = exportActivities
+    .filter(a => !isDeferredActivity(a))
+    .reduce((sum, a) => sum + Number(a.budget || a.totalBudget || a.amount || 0), 0);
 
   const tableRowsHtml = exportActivities.map((act, idx) => {
     const month = act.timeframeMonth || (act.startDate ? new Date(act.startDate).toLocaleString('en-US', { month: 'long' }) : 'Annual');

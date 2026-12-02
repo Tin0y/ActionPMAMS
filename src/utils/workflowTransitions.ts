@@ -70,13 +70,25 @@ function withActiveRole(user: UserAccount): UserAccount {
   };
 }
 
-function isDeferredState(activity: Activity): boolean {
+export function isDeferredActivity(activity?: Partial<Activity> | null): boolean {
+  if (!activity) return false;
+  const statusUpper = String(activity.status || '').trim().toUpperCase();
+  const approvalStatusUpper = String(activity.approvalStatus || '').trim().toUpperCase();
+  const actionPlanStatusUpper = String(activity.actionPlanStatus || '').trim().toUpperCase();
+  const actionPlanDecisionUpper = String(activity.actionPlanDecision || '').trim().toUpperCase();
   return (
-    activity.approvalStatus === 'Deferred' ||
-    activity.status === 'DEFERRED' ||
-    activity.status === 'DEFERRED FOR REVISION' ||
-    activity.approvalStage === 'DEFERRED FOR REVISION'
+    statusUpper === 'DEFERRED' ||
+    statusUpper === 'DEFERRED FOR REVISION' ||
+    approvalStatusUpper === 'DEFERRED' ||
+    actionPlanStatusUpper === 'DEFERRED' ||
+    actionPlanDecisionUpper === 'DEFERRED' ||
+    activity.approvalStage === 'DEFERRED FOR REVISION' ||
+    Boolean(activity.deferReason || activity.deferredRemarks)
   );
+}
+
+function isDeferredState(activity: Activity): boolean {
+  return isDeferredActivity(activity);
 }
 
 export function getCurrentStageIndex(activity: Activity): number {

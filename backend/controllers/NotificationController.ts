@@ -103,9 +103,236 @@ export function broadcastNotification(event: {
   });
 }
 
+export interface EmailRecipient {
+  email: string;
+  name: string;
+}
+
+/**
+ * Fetches all active System Administrator accounts from PostgreSQL so every
+ * system notification and email also notifies administrators.
+ */
+async function resolveAdminRecipients(): Promise<EmailRecipient[]> {
+  try {
+    const dbAdmins = await query<{ email: string; full_name: string }>(
+      `SELECT email, TRIM(COALESCE(first_name, '') || ' ' || COALESCE(last_name, '')) AS full_name
+       FROM apmams.users
+       WHERE COALESCE(is_active, true) = true
+         AND COALESCE(email, '') <> ''
+         AND (
+           UPPER(COALESCE(role_code, '')) IN ('ROLE_ADMIN', 'SYSTEM ADMINISTRATOR', 'SYSAD')
+           OR UPPER(COALESCE(roles::text, '')) LIKE '%ROLE_ADMIN%'
+           OR UPPER(COALESCE(roles::text, '')) LIKE '%SYSTEM ADMINISTRATOR%'
+         )
+       LIMIT 10`
+    );
+    return dbAdmins
+      .map((u) => ({
+        email: (u.email || '').trim(),
+        name: (u.full_name || '').trim() || 'System Administrator'
+      }))
+      .filter((u) => Boolean(u.email));
+  } catch (err) {
+    console.warn('[NotificationController] Admin recipient lookup failed:', err);
+    return [];
+  }
+}
+
+/**
+ * Resolves live recipient emails from PostgreSQL for a notification target,
+ * always appending active System Administrators (deduplicated by email).
+ */
+async function resolveNotificationRecipients(target: {
+  toEmail?: string;
+  toName?: string;
+  targetOrgId?: string;
+  targetRole?: string;
+  targetUserId?: string;
+  includeAdmins?: boolean;
+}): Promise<EmailRecipient[]> {
+  const recipients: EmailRecipient[] = [];
+  const seenEmails = new Set<string>();
+
+  const addRecipient = (email?: string | null, name?: string | null) => {
+    const cleanEmail = (email || '').trim();
+    if (!cleanEmail) return;
+    const key = cleanEmail.toLowerCase();
+    if (seenEmails.has(key)) return;
+    seenEmails.add(key);
+    recipients.push({ email: cleanEmail, name: (name || '').trim() || 'MSUN User' });
+  };
+
+  if (target.targetUserId && target.targetUserId.trim()) {
+    try {
+      const dbUser = await query<{ email: string; full_name: string }>(
+        `SELECT email, TRIM(COALESCE(first_name, '') || ' ' || COALESCE(last_name, '')) AS full_name
+         FROM apmams.users
+         WHERE COALESCE(is_active, true) = true
+           AND COALESCE(email, '') <> ''
+           AND (app_user_id = ${sqlText(target.targetUserId.trim())} OR user_id::text = ${sqlText(target.targetUserId.trim())})
+         LIMIT 2`
+      );
+      for (const u of dbUser) {
+        addRecipient(u.email, u.full_name || target.toName);
+      }
+    } catch (dbErr) {
+      console.warn('[NotificationController] DB userId recipient lookup fallback:', dbErr);
+    }
+  }
+
+  if (target.targetOrgId || target.targetRole) {
+    const conditions: string[] = ['COALESCE(is_active, true) = true', "COALESCE(email, '') <> ''"];
+    if (target.targetOrgId && target.targetOrgId.trim()) {
+      conditions.push(`UPPER(COALESCE(org_id_code, '')) = UPPER(${sqlText(target.targetOrgId.trim())})`);
+    }
+    if (target.targetRole && target.targetRole.trim()) {
+      const cleanRole = target.targetRole.trim().toUpperCase();
+      conditions.push(`(UPPER(COALESCE(role_code, '')) = ${sqlText(cleanRole)} OR UPPER(COALESCE(roles::text, '')) LIKE ${sqlText(`%${cleanRole}%`)})`);
+    }
+    try {
+      const dbUsers = await query<{ email: string; full_name: string }>(
+        `SELECT email, TRIM(COALESCE(first_name, '') || ' ' || COALESCE(last_name, '')) AS full_name FROM apmams.users WHERE ${conditions.join(' AND ')} LIMIT 10`
+      );
+      for (const u of dbUsers) {
+        addRecipient(u.email, u.full_name || target.toName);
+      }
+    } catch (dbErr) {
+      console.warn('[NotificationController] DB recipient lookup fallback:', dbErr);
+    }
+  }
+
+  if (recipients.length === 0 && target.toEmail) {
+    addRecipient(target.toEmail, target.toName);
+  }
+
+  if (target.includeAdmins !== false) {
+    const admins = await resolveAdminRecipients();
+    for (const admin of admins) {
+      addRecipient(admin.email, admin.name);
+    }
+  }
+
+  return recipients;
+}
+
+/**
+ * Dispatches emails for a persisted system notification item to all matching
+ * recipients plus active System Administrators.
+ */
+async function dispatchEmailsForNotificationItem(
+  item: CreateNotificationInput,
+  fallbackActor?: { name?: string; role?: string }
+): Promise<void> {
+  const recipients = await resolveNotificationRecipients({
+    targetOrgId: item.targetOrgId,
+    targetRole: item.targetRole,
+    targetUserId: item.userId,
+    includeAdmins: true
+  });
+  if (recipients.length === 0) return;
+
+  const eventType: 'APPROVAL' | 'SUBMISSION' | 'DEFERRAL' | 'SYSTEM' =
+    item.type === 'APPROVAL' || item.type === 'SUBMISSION' || item.type === 'DEFERRAL'
+      ? item.type
+      : 'SYSTEM';
+
+  const statusBadge =
+    eventType === 'APPROVAL'
+      ? 'Approved'
+      : eventType === 'SUBMISSION'
+        ? 'Submitted'
+        : eventType === 'DEFERRAL'
+          ? 'Deferred'
+          : 'System Update';
+
+  await Promise.allSettled(
+    recipients.map((recipient) =>
+      emailService.sendEmailNotification({
+        toEmail: recipient.email,
+        toName: recipient.name,
+        subject: `[MSUN APMAMS] ${item.title}`,
+        previewText: item.message,
+        activityId: item.activityId,
+        activityTitle: item.activityTitle || item.title,
+        stageName: item.stageName || 'System Activity & Audit Log',
+        actorName: item.actorName || fallbackActor?.name || 'MSUN User',
+        actorRole: item.actorRole || fallbackActor?.role || 'System User',
+        remarks: item.message,
+        statusBadge,
+        eventType
+      })
+    )
+  );
+}
+
+/**
+ * Persists a system notification to PostgreSQL, broadcasts it via SSE, and
+ * fires corresponding email notifications (always copying System Administrators).
+ */
+export async function emitSystemNotificationWithEmail(params: {
+  type?: 'APPROVAL' | 'SUBMISSION' | 'DEFERRAL' | 'SYSTEM';
+  title: string;
+  message: string;
+  activityId?: string;
+  activityTitle?: string;
+  stageName?: string;
+  actorName: string;
+  actorRole: string;
+  targetOrgId?: string;
+  targetRole?: string;
+  targetUserId?: string;
+}): Promise<void> {
+  const now = new Date().toISOString();
+  const id = `notif-sys-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const item: CreateNotificationInput = {
+    id,
+    userId: params.targetUserId,
+    targetOrgId: params.targetOrgId,
+    targetRole: params.targetRole || 'ROLE_ADMIN',
+    type: params.type || 'SYSTEM',
+    title: params.title,
+    message: params.message,
+    activityId: params.activityId,
+    activityTitle: params.activityTitle || params.title,
+    stageName: params.stageName || 'System Change',
+    actorName: params.actorName,
+    actorRole: params.actorRole,
+    timestamp: now,
+    isRead: false
+  };
+
+  try {
+    await notificationRepository.createMany([item]);
+  } catch (err) {
+    console.warn('[NotificationController] Failed to persist system notification:', err);
+  }
+
+  broadcastNotification({
+    type: item.type as 'APPROVAL' | 'SUBMISSION' | 'DEFERRAL' | 'SYSTEM',
+    title: item.title,
+    message: item.message,
+    activityId: item.activityId,
+    activityTitle: item.activityTitle,
+    actorName: item.actorName,
+    actorRole: item.actorRole,
+    targetOrgId: item.targetOrgId,
+    targetUserId: item.userId,
+    timestamp: now
+  });
+
+  try {
+    await dispatchEmailsForNotificationItem(item, {
+      name: params.actorName,
+      role: params.actorRole
+    });
+  } catch (err) {
+    console.warn('[NotificationController] Failed to dispatch system notification email:', err);
+  }
+}
+
 /**
  * POST /api/notifications/send-email
- * Dispatches an external notification via Gmail
+ * Dispatches an external notification via Gmail (always copying active System Administrators)
  */
 notificationController.post('/send-email', async (req: AuthenticatedRequest, res: Response) => {
   if (rejectImpersonationAttempt(req, res)) return;
@@ -120,39 +347,13 @@ notificationController.post('/send-email', async (req: AuthenticatedRequest, res
       });
     }
 
-    // Resolve live recipient emails from PostgreSQL when targetOrgId / targetRole is provided
-    const recipients: Array<{ email: string; name: string }> = [];
-    const seenEmails = new Set<string>();
-
-    if (payload.targetOrgId || payload.targetRole) {
-      const conditions: string[] = ['COALESCE(is_active, true) = true', "COALESCE(email, '') <> ''"];
-      if (payload.targetOrgId && payload.targetOrgId.trim()) {
-        conditions.push(`UPPER(COALESCE(org_id_code, '')) = UPPER(${sqlText(payload.targetOrgId.trim())})`);
-      }
-      if (payload.targetRole && payload.targetRole.trim()) {
-        const cleanRole = payload.targetRole.trim().toUpperCase();
-        conditions.push(`(UPPER(COALESCE(role_code, '')) = ${sqlText(cleanRole)} OR UPPER(COALESCE(roles::text, '')) LIKE ${sqlText(`%${cleanRole}%`)})`);
-      }
-      try {
-        const dbUsers = await query<{ email: string; full_name: string }>(
-          `SELECT email, TRIM(COALESCE(first_name, '') || ' ' || COALESCE(last_name, '')) AS full_name FROM apmams.users WHERE ${conditions.join(' AND ')} LIMIT 10`
-        );
-        for (const u of dbUsers) {
-          const email = (u.email || '').trim();
-          const key = email.toLowerCase();
-          if (email && !seenEmails.has(key)) {
-            seenEmails.add(key);
-            recipients.push({ email, name: u.full_name || payload.toName || 'MSUN User' });
-          }
-        }
-      } catch (dbErr) {
-        console.warn('[NotificationController] DB recipient lookup fallback:', dbErr);
-      }
-    }
-
-    if (recipients.length === 0 && payload.toEmail) {
-      recipients.push({ email: payload.toEmail, name: payload.toName || 'MSUN User' });
-    }
+    const recipients = await resolveNotificationRecipients({
+      toEmail: payload.toEmail,
+      toName: payload.toName,
+      targetOrgId: payload.targetOrgId,
+      targetRole: payload.targetRole,
+      includeAdmins: true
+    });
 
     const results = [];
     for (const recipient of recipients) {
@@ -240,7 +441,41 @@ notificationController.post('/broadcast', async (req: AuthenticatedRequest, res:
 
     let emailResult = null;
     if (email && email.toEmail) {
-      emailResult = await emailService.sendEmailNotification(email);
+      const recipients = await resolveNotificationRecipients({
+        toEmail: email.toEmail,
+        toName: email.toName,
+        targetOrgId: notification.targetOrgId,
+        targetRole: notification.targetRole,
+        includeAdmins: true
+      });
+      const results = await Promise.allSettled(
+        recipients.map((recipient) =>
+          emailService.sendEmailNotification({
+            ...email,
+            toEmail: recipient.email,
+            toName: recipient.name
+          })
+        )
+      );
+      const firstFulfilled = results.find((r) => r.status === 'fulfilled') as PromiseFulfilledResult<any> | undefined;
+      emailResult = firstFulfilled?.value || null;
+    } else {
+      void dispatchEmailsForNotificationItem(
+        {
+          id: notification.id || `notif-bc-${Date.now()}`,
+          type: notification.type || 'SYSTEM',
+          title: notification.title,
+          message: notification.message || notification.title,
+          activityId: notification.activityId,
+          activityTitle: notification.activityTitle || notification.title,
+          actorName: req.authUser?.name || notification.actorName,
+          actorRole: req.authUser?.activeRole || req.authUser?.role || notification.actorRole,
+          targetOrgId: notification.targetOrgId,
+          targetRole: notification.targetRole,
+          userId: notification.userId
+        },
+        { name: req.authUser?.name, role: req.authUser?.activeRole || req.authUser?.role }
+      );
     }
 
     const actor = req.authUser;
@@ -425,6 +660,7 @@ notificationController.post('/', async (req: AuthenticatedRequest, res: Response
 
     await notificationRepository.createMany(items);
 
+    const skipEmailDispatch = Boolean(rawBody.skipEmailDispatch);
     for (const item of items) {
       broadcastNotification({
         type: (item.type as any) || 'SYSTEM',
@@ -440,6 +676,13 @@ notificationController.post('/', async (req: AuthenticatedRequest, res: Response
         emailId: item.emailId,
         gmailComposeUrl: item.gmailComposeUrl
       });
+
+      if (!skipEmailDispatch) {
+        void dispatchEmailsForNotificationItem(item, {
+          name: user.name,
+          role: user.activeRole || user.role
+        });
+      }
     }
 
     return res.status(201).json({

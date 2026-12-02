@@ -3,6 +3,7 @@ import { activityRepository } from '../repositories/ActivityRepository';
 import { actionPlanRepository } from '../repositories/ActionPlanRepository';
 import { workflowService } from '../services/WorkflowService';
 import { recordAuditLog } from '../services/AuditService';
+import { emitSystemNotificationWithEmail } from './NotificationController';
 import { ApiResponse, WorkflowAdvanceDTO, RevisionRequestDTO } from '../entities/types';
 import { Activity } from '../../src/types';
 import { isCollegeOrg } from '../../src/data/initialData';
@@ -225,6 +226,20 @@ activityController.post('/batch-save', requireAuth, async (req: AuthenticatedReq
       ipAddress: req.ip
     });
 
+    const batchOrg = savedList[0]?.orgId || caller.orgId || 'Organization';
+    void emitSystemNotificationWithEmail({
+      type: 'SYSTEM',
+      title: `Action Plan Updated (${batchOrg})`,
+      message: `${caller.name} (${caller.activeRole || caller.role}) saved ${savedList.length} action plan ${savedList.length === 1 ? 'activity' : 'activities'}${deletableIds.length > 0 ? ` and removed ${deletableIds.length}` : ''} for ${batchOrg}.`,
+      activityId: savedList[0]?.id,
+      activityTitle: `${batchOrg} Action Plan (${savedList.length} ${savedList.length === 1 ? 'activity' : 'activities'})`,
+      stageName: 'Action Plan Editor',
+      actorName: caller.name,
+      actorRole: caller.activeRole || caller.role,
+      targetOrgId: batchOrg,
+      targetRole: 'ROLE_ADMIN'
+    });
+
     return res.status(200).json({
       timestamp: new Date().toISOString(),
       status: 200,
@@ -361,6 +376,18 @@ activityController.post('/confirm-plan', requireAuth, async (req: AuthenticatedR
       entityId: `${orgId}_${fiscalYear || 'ALL'}`,
       details: { approvedCount, rejectedCount, draftCount, totalApprovedBudget },
       ipAddress: req.ip
+    });
+
+    void emitSystemNotificationWithEmail({
+      type: 'APPROVAL',
+      title: `Action Plan Finalized (${orgId})`,
+      message: `${caller.name} (${caller.activeRole || caller.role}) finalized the ${fiscalYear || 'current'} Action Plan for ${orgId}: ${approvedCount} approved, ${rejectedCount} rejected.`,
+      activityTitle: `${orgId} ${fiscalYear || ''} Action Plan`.trim(),
+      stageName: 'Action Plan Confirmation',
+      actorName: caller.name,
+      actorRole: caller.activeRole || caller.role,
+      targetOrgId: orgId,
+      targetRole: 'ROLE_ADMIN'
     });
 
     return res.status(200).json({
@@ -507,6 +534,19 @@ activityController.post('/', requireAuth, async (req: AuthenticatedRequest, res:
       entityId: saved.id,
       details: { title: saved.title, orgId: saved.orgId, status: saved.status, approvalStage: saved.approvalStage },
       ipAddress: req.ip
+    });
+
+    void emitSystemNotificationWithEmail({
+      type: 'SYSTEM',
+      title: existing ? `Activity Updated: ${saved.title}` : `New Activity Added: ${saved.title}`,
+      message: `${req.authUser!.name} (${req.authUser!.activeRole || req.authUser!.role}) ${existing ? 'updated' : 'added'} "${saved.title}" under ${saved.orgId}.`,
+      activityId: saved.id,
+      activityTitle: saved.title,
+      stageName: saved.approvalStage || 'Action Plan Management',
+      actorName: req.authUser!.name,
+      actorRole: req.authUser!.activeRole || req.authUser!.role,
+      targetOrgId: saved.orgId,
+      targetRole: 'ROLE_ADMIN'
     });
 
     const statusCode = existing ? 200 : 201;
@@ -667,6 +707,19 @@ activityController.delete('/:id', requireAuth, async (req: AuthenticatedRequest,
       entityId: req.params.id,
       details: { title: existing.title, orgId: existing.orgId },
       ipAddress: req.ip
+    });
+
+    void emitSystemNotificationWithEmail({
+      type: 'SYSTEM',
+      title: `Activity Deleted: ${existing.title}`,
+      message: `${caller.name} (${caller.activeRole || caller.role}) deleted "${existing.title}" (${req.params.id}) from ${existing.orgId}.`,
+      activityId: req.params.id,
+      activityTitle: existing.title,
+      stageName: 'Action Plan Management',
+      actorName: caller.name,
+      actorRole: caller.activeRole || caller.role,
+      targetOrgId: existing.orgId,
+      targetRole: 'ROLE_ADMIN'
     });
 
     return res.status(200).json({

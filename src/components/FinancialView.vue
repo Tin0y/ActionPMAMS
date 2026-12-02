@@ -32,6 +32,7 @@ import {
 import { INITIAL_ORGANIZATIONS, INITIAL_ACTIVITIES, isOrgMatch, getOrgTheme } from '../data/initialData';
 import { getFiscalYears, subscribeToOrganizations, Unsubscribe } from '../services/db';
 import { isSameOrg } from '../utils/organizationUtils';
+import { isDeferredActivity } from '../utils/workflowTransitions';
 
 const props = defineProps<{
   activities?: Activity[];
@@ -104,9 +105,10 @@ const scrollRight = () => {
   }
 };
 
-// All activities source
+// All financial activities source (deferred plans are excluded from financial summaries & lists)
 const allActivities = computed<Activity[]>(() => {
-  return props.activities && props.activities.length > 0 ? props.activities : INITIAL_ACTIVITIES;
+  const source = props.activities && props.activities.length > 0 ? props.activities : INITIAL_ACTIVITIES;
+  return source.filter(a => !isDeferredActivity(a));
 });
 
 // Organization financial allocations computed dynamically from real activity records

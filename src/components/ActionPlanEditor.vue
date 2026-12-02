@@ -471,9 +471,11 @@ const formatCurrency = (val: number): string => {
   return `₱${val.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 };
 
-// Total Proposed Budget calculation
+// Total Proposed Budget calculation (deferred plans excluded)
 const totalProposedBudget = computed(() => {
-  return rows.value.reduce((sum, r) => sum + (r.budget || 0), 0);
+  return rows.value
+    .filter(r => r.approvalStatus !== 'Deferred' && !r.deferReason && !r.deferredRemarks)
+    .reduce((sum, r) => sum + (r.budget || 0), 0);
 });
 
 // Check if plan has been submitted
@@ -1239,10 +1241,10 @@ const handleConfirmActionPlanFromEditor = async () => {
               <th rowspan="2" class="px-3 py-2 border border-slate-400 min-w-[200px] text-left font-black shadow-xs align-middle" :style="{ backgroundColor: template.headerColor || '#800000', color: template.headerTextColor || '#FFFFFF' }">Programs and Activities</th>
               <th rowspan="2" class="px-3 py-2 border border-slate-400 min-w-[220px] text-left font-black shadow-xs align-middle" :style="{ backgroundColor: template.headerColor || '#800000', color: template.headerTextColor || '#FFFFFF' }">Strategic Objectives</th>
               <th rowspan="2" class="px-3 py-2 border border-slate-400 min-w-[200px] text-left font-black shadow-xs align-middle" :style="{ backgroundColor: template.headerColor || '#800000', color: template.headerTextColor || '#FFFFFF' }">Expected Output</th>
-              <th rowspan="2" class="px-2 py-2 border border-slate-400 w-24 text-center font-black shadow-xs align-middle" :style="{ backgroundColor: template.headerColor || '#800000', color: template.headerTextColor || '#FFFFFF' }">Office</th>
+              <th rowspan="2" class="px-3 py-2 border border-slate-400 min-w-[140px] text-center font-black shadow-xs align-middle whitespace-nowrap" :style="{ backgroundColor: template.headerColor || '#800000', color: template.headerTextColor || '#FFFFFF' }">Office</th>
               <th rowspan="2" class="px-3 py-2 border border-slate-400 min-w-[200px] text-left font-black shadow-xs align-middle" :style="{ backgroundColor: template.headerColor || '#800000', color: template.headerTextColor || '#FFFFFF' }">Line Item Budget</th>
               <th rowspan="2" class="px-3 py-2 border border-slate-400 w-32 text-right font-black shadow-xs align-middle" :style="{ backgroundColor: template.headerColor || '#800000', color: template.headerTextColor || '#FFFFFF' }">Budget Requirement</th>
-              <th rowspan="2" class="px-3 py-2 border border-slate-400 w-36 text-center font-black shadow-xs align-middle" :style="{ backgroundColor: template.headerColor || '#800000', color: template.headerTextColor || '#FFFFFF' }">
+              <th rowspan="2" class="px-3 py-2 border border-slate-400 min-w-[220px] text-center font-black shadow-xs align-middle whitespace-nowrap" :style="{ backgroundColor: template.headerColor || '#800000', color: template.headerTextColor || '#FFFFFF' }">
                 <div class="flex items-center justify-center gap-1.5">
                   <span>Fund Source</span>
                   <QuickAddOptionButton
@@ -1411,7 +1413,9 @@ const handleConfirmActionPlanFromEditor = async () => {
                   list="officeOptionsList"
                   :disabled="!isRowEditable(row)"
                   type="text"
-                  class="w-full text-xs font-semibold text-center bg-white border border-slate-300 rounded-md p-1.5 focus:ring-1 focus:ring-blue-500 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
+                  :title="row.office"
+                  :style="{ minWidth: `${Math.max(130, Math.min(280, (row.office || '').length * 8 + 24))}px` }"
+                  class="w-full text-xs font-semibold text-center bg-white border border-slate-300 rounded-md px-2 py-1.5 focus:ring-1 focus:ring-blue-500 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
                 />
               </td>
 
@@ -1454,7 +1458,9 @@ const handleConfirmActionPlanFromEditor = async () => {
                   v-model="row.fundSource"
                   :disabled="!isRowEditable(row)"
                   placeholder="Select or enter fund source"
-                  class="w-full text-xs font-semibold bg-white border border-slate-300 rounded-md p-1.5 focus:ring-1 focus:ring-blue-500 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
+                  :title="row.fundSource"
+                  :style="{ minWidth: `${Math.max(210, Math.min(360, (row.fundSource || '').length * 7.5 + 28))}px` }"
+                  class="w-full text-xs font-semibold bg-white border border-slate-300 rounded-md px-2 py-1.5 focus:ring-1 focus:ring-blue-500 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
                 />
               </td>
 
@@ -1768,10 +1774,10 @@ const handleConfirmActionPlanFromEditor = async () => {
                   <th rowspan="2" class="p-2 border border-red-950/20 text-left min-w-[160px]">Programs and Activities</th>
                   <th rowspan="2" class="p-2 border border-red-950/20 text-left min-w-[180px]">Strategic Objectives</th>
                   <th rowspan="2" class="p-2 border border-red-950/20 text-left min-w-[160px]">Expected Output</th>
-                  <th rowspan="2" class="p-2 border border-red-950/20 text-center w-20">Office</th>
+                  <th rowspan="2" class="p-2 border border-red-950/20 text-center min-w-[120px]">Office</th>
                   <th rowspan="2" class="p-2 border border-red-950/20 text-left min-w-[160px]">Line Item Budget</th>
                   <th rowspan="2" class="p-2 border border-red-950/20 text-right w-28">Budget Requirement</th>
-                  <th rowspan="2" class="p-2 border border-red-950/20 text-center w-28">Fund Source</th>
+                  <th rowspan="2" class="p-2 border border-red-950/20 text-center min-w-[180px]">Fund Source</th>
                   <th rowspan="2" class="p-2 border border-red-950/20 text-left min-w-[130px]">Person Assigned</th>
                 </tr>
                 <tr class="bg-[#FCE5CD] text-slate-800 text-center font-bold text-[11px]">

@@ -632,7 +632,16 @@ export class ActivityRepository {
             total_activities = COALESCE((SELECT count(*) FROM apmams.activities a WHERE a.action_plan_id = v_plan_id), 0),
             approved_count = COALESCE((SELECT count(*) FROM apmams.activities a WHERE a.action_plan_id = v_plan_id AND (a.status = 'Approved' OR a.approval_status = 'Fully Approved')), 0),
             pending_count = COALESCE((SELECT count(*) FROM apmams.activities a WHERE a.action_plan_id = v_plan_id AND a.status NOT IN ('Approved', 'Rejected')), 0),
-            total_budget = COALESCE((SELECT sum(COALESCE(a.budget, 0)) FROM apmams.activities a WHERE a.action_plan_id = v_plan_id), 0),
+            total_budget = COALESCE((
+              SELECT sum(COALESCE(a.budget, 0))
+              FROM apmams.activities a
+              WHERE a.action_plan_id = v_plan_id
+                AND UPPER(COALESCE(a.status, '')) NOT IN ('DEFERRED', 'DEFERRED FOR REVISION')
+                AND UPPER(COALESCE(a.approval_status, '')) <> 'DEFERRED'
+                AND UPPER(COALESCE(a.action_plan_status, '')) <> 'DEFERRED'
+                AND UPPER(COALESCE(a.action_plan_decision, '')) <> 'DEFERRED'
+                AND COALESCE(a.deferred_remarks, '') = ''
+            ), 0),
             updated_at = CURRENT_TIMESTAMP
           WHERE ap.action_plan_id = v_plan_id;
         END IF;
@@ -680,7 +689,16 @@ export class ActivityRepository {
             total_activities = COALESCE((SELECT count(*) FROM apmams.activities a WHERE a.action_plan_id = v_plan_id), 0),
             approved_count = COALESCE((SELECT count(*) FROM apmams.activities a WHERE a.action_plan_id = v_plan_id AND (a.status = 'Approved' OR a.approval_status = 'Fully Approved')), 0),
             pending_count = COALESCE((SELECT count(*) FROM apmams.activities a WHERE a.action_plan_id = v_plan_id AND a.status NOT IN ('Approved', 'Rejected')), 0),
-            total_budget = COALESCE((SELECT sum(COALESCE(a.budget, 0)) FROM apmams.activities a WHERE a.action_plan_id = v_plan_id), 0),
+            total_budget = COALESCE((
+              SELECT sum(COALESCE(a.budget, 0))
+              FROM apmams.activities a
+              WHERE a.action_plan_id = v_plan_id
+                AND UPPER(COALESCE(a.status, '')) NOT IN ('DEFERRED', 'DEFERRED FOR REVISION')
+                AND UPPER(COALESCE(a.approval_status, '')) <> 'DEFERRED'
+                AND UPPER(COALESCE(a.action_plan_status, '')) <> 'DEFERRED'
+                AND UPPER(COALESCE(a.action_plan_decision, '')) <> 'DEFERRED'
+                AND COALESCE(a.deferred_remarks, '') = ''
+            ), 0),
             updated_at = CURRENT_TIMESTAMP
           WHERE ap.action_plan_id = v_plan_id;
         END IF;

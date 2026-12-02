@@ -14,6 +14,7 @@ import {
   rejectImpersonationAttempt
 } from '../services/AuthorizationService';
 import { recordAuditLog } from '../services/AuditService';
+import { emitSystemNotificationWithEmail } from './NotificationController';
 
 export const organizationController = Router();
 
@@ -327,6 +328,17 @@ organizationController.post('/', requireAdmin, async (req: AuthenticatedRequest,
       },
       ipAddress: req.ip
     });
+    void emitSystemNotificationWithEmail({
+      type: 'SYSTEM',
+      title: existing ? `Organization Updated: ${saved.name}` : `New Organization Added: ${saved.name}`,
+      message: `${req.authUser?.name || 'System User'} (${req.authUser?.activeRole || req.authUser?.role || 'User'}) ${existing ? 'updated' : 'added'} organization "${saved.name}" (${saved.acronym}).`,
+      activityTitle: `${saved.name} (${saved.acronym})`,
+      stageName: 'Organization Management',
+      actorName: req.authUser?.name || 'System User',
+      actorRole: req.authUser?.activeRole || req.authUser?.role || 'User',
+      targetOrgId: saved.acronym || saved.id,
+      targetRole: 'ROLE_ADMIN'
+    });
     return res.status(existing ? 200 : 201).json({
       timestamp: new Date().toISOString(),
       status: existing ? 200 : 201,
@@ -392,6 +404,17 @@ organizationController.put('/:id', requireAdmin, async (req: AuthenticatedReques
         attachmentCount: saved.attachmentCount
       },
       ipAddress: req.ip
+    });
+    void emitSystemNotificationWithEmail({
+      type: 'SYSTEM',
+      title: `Organization Updated: ${saved.name}`,
+      message: `${req.authUser?.name || 'System User'} (${req.authUser?.activeRole || req.authUser?.role || 'User'}) updated organization "${saved.name}" (${saved.acronym}).`,
+      activityTitle: `${saved.name} (${saved.acronym})`,
+      stageName: 'Organization Management',
+      actorName: req.authUser?.name || 'System User',
+      actorRole: req.authUser?.activeRole || req.authUser?.role || 'User',
+      targetOrgId: saved.acronym || saved.id,
+      targetRole: 'ROLE_ADMIN'
     });
     return res.status(200).json({
       timestamp: new Date().toISOString(),

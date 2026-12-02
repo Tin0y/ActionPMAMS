@@ -17,6 +17,7 @@ import {
 } from '../services/AuthService';
 import { rejectImpersonationAttempt } from '../services/AuthorizationService';
 import { recordAuditLog } from '../services/AuditService';
+import { emitSystemNotificationWithEmail } from './NotificationController';
 
 export const userController = Router();
 
@@ -222,6 +223,18 @@ userController.post('/', requireAdmin, async (req: AuthenticatedRequest, res: Re
       entityId: saved.id,
       details: { email: saved.email, role: saved.role, orgId: saved.orgId },
       ipAddress: req.ip
+    });
+
+    void emitSystemNotificationWithEmail({
+      type: 'SYSTEM',
+      title: `New Account Created: ${saved.name}`,
+      message: `${req.authUser?.name || 'Administrator'} created account for ${saved.name} (${saved.email}) with role ${saved.role}${saved.orgId ? ` under ${saved.orgId}` : ''}.`,
+      activityTitle: `Account: ${saved.name} (${saved.email})`,
+      stageName: 'Account Management',
+      actorName: req.authUser?.name || 'Administrator',
+      actorRole: req.authUser?.activeRole || req.authUser?.role || 'ROLE_ADMIN',
+      targetOrgId: saved.orgId,
+      targetRole: 'ROLE_ADMIN'
     });
 
     return res.status(201).json({
@@ -460,6 +473,18 @@ userController.put('/:id', requireAuth, async (req: AuthenticatedRequest, res: R
       ipAddress: req.ip
     });
 
+    void emitSystemNotificationWithEmail({
+      type: 'SYSTEM',
+      title: callerIsSelf ? `Profile Updated: ${saved.name}` : `Account Updated: ${saved.name}`,
+      message: `${req.authUser?.name || saved.name} updated ${callerIsSelf ? 'their profile' : `account ${saved.name} (${saved.email})`}${newPasswordHash ? ' (password changed)' : ''}.`,
+      activityTitle: `Account: ${saved.name} (${saved.email})`,
+      stageName: callerIsSelf ? 'Profile Settings' : 'Account Management',
+      actorName: req.authUser?.name || saved.name,
+      actorRole: req.authUser?.activeRole || req.authUser?.role || saved.role,
+      targetOrgId: saved.orgId,
+      targetRole: 'ROLE_ADMIN'
+    });
+
     // Immediately terminate active sessions if the account was deactivated or had its password reset
     if (saved.isActive === false || newPasswordHash) {
       await authService.revokeAllSessionsForUser(targetId);
@@ -516,6 +541,16 @@ userController.delete('/:id', requireAdmin, async (req: AuthenticatedRequest, re
       entityType: 'user',
       entityId: req.params.id,
       ipAddress: req.ip
+    });
+    void emitSystemNotificationWithEmail({
+      type: 'SYSTEM',
+      title: `Account Deleted (${req.params.id})`,
+      message: `${req.authUser?.name || 'Administrator'} deleted user account ${req.params.id}.`,
+      activityTitle: `Account Deleted: ${req.params.id}`,
+      stageName: 'Account Management',
+      actorName: req.authUser?.name || 'Administrator',
+      actorRole: req.authUser?.activeRole || req.authUser?.role || 'ROLE_ADMIN',
+      targetRole: 'ROLE_ADMIN'
     });
     return res.status(200).json({
       timestamp: new Date().toISOString(),

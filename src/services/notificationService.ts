@@ -285,14 +285,20 @@ class NotificationService {
    * Persists newly generated notifications to the PostgreSQL backend so other
    * accounts, devices, and browsers receive them.
    */
-  public async persistNotificationsToBackend(items: AppNotification[]): Promise<void> {
+  public async persistNotificationsToBackend(
+    items: AppNotification[],
+    options?: { skipEmailDispatch?: boolean }
+  ): Promise<void> {
     if (typeof window === 'undefined' || !Array.isArray(items) || items.length === 0) return;
     try {
       await fetch('/api/notifications', {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ notifications: items })
+        body: JSON.stringify({
+          notifications: items,
+          skipEmailDispatch: Boolean(options?.skipEmailDispatch)
+        })
       });
     } catch (err) {
       console.warn('[NotificationService] Failed to persist notifications to backend:', err);
@@ -301,7 +307,7 @@ class NotificationService {
 
   /**
    * Fetches authorized notifications for the signed-in user from PostgreSQL
-   * and updates local storage + UI listeners.
+   * and updates local storage + UI listeners (including mirroring to Email Sent).
    */
   public async syncNotificationsWithBackend(): Promise<AppNotification[]> {
     if (typeof window === 'undefined') return [];
@@ -328,6 +334,57 @@ class NotificationService {
         (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
       );
       this.writeStorage(LS_NOTIFICATIONS_KEY, merged);
+
+      // Mirror synced system notifications into the Email Sent log so admins and
+      // recipients always see every system notification in their Email Sent inbox too.
+      const existingEmails = this.readStorage<SentEmail>(LS_EMAILS_KEY, SEED_EMAILS);
+      const existingEmailIds = new Set(existingEmails.map((e) => e.id));
+      const newSyncedEmails: SentEmail[] = [];
+      for (const n of serverList) {
+        const mappedId = n.emailId || `email-sync-${n.id}`;
+        if (existingEmailIds.has(mappedId)) continue;
+        existingEmailIds.add(mappedId);
+        const statusBadge =
+          n.type === 'APPROVAL'
+            ? 'Approved'
+            : n.type === 'SUBMISSION'
+              ? 'Submitted'
+              : n.type === 'DEFERRAL'
+                ? 'Deferred'
+                : 'System Update';
+        newSyncedEmails.push({
+          id: mappedId,
+          toEmail: n.targetOrgId
+            ? `${n.targetOrgId.toLowerCase()}.org@msunaawan.edu.ph`
+            : 'admin@msunaawan.edu.ph',
+          toName: n.targetOrgId
+            ? `${n.targetOrgId} & System Administrator`
+            : 'System Administrator',
+          fromEmail: 'no-reply-actionplan@msunaawan.edu.ph',
+          fromName: n.actorName || 'MSUN APMAMS System',
+          subject: `[MSUN APMAMS] ${n.title}`,
+          previewText: n.message,
+          activityId: n.activityId,
+          activityTitle: n.activityTitle || n.title,
+          stageName: n.stageName || 'System Notification',
+          approverName: n.actorName || 'MSUN System',
+          approverRole: n.actorRole || 'System',
+          remarks: n.message,
+          statusBadge,
+          timestamp: n.timestamp || new Date().toISOString(),
+          isRead: Boolean(n.isRead),
+          gmailComposeUrl: n.gmailComposeUrl,
+          deliveryMethod: 'GMAIL_SMTP',
+          deliveryStatus: 'DELIVERED'
+        });
+      }
+      if (newSyncedEmails.length > 0) {
+        const mergedEmails = [...newSyncedEmails, ...existingEmails].sort(
+          (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
+        );
+        this.writeStorage(LS_EMAILS_KEY, mergedEmails);
+      }
+
       return merged;
     } catch (err) {
       console.warn('[NotificationService] Failed to sync notifications from backend:', err);
@@ -690,7 +747,7 @@ class NotificationService {
     // Persist and broadcast
     const notifications = this.readStorage<AppNotification>(LS_NOTIFICATIONS_KEY, SEED_NOTIFICATIONS);
     this.writeStorage(LS_NOTIFICATIONS_KEY, [orgNotification, approverNotification, ...notifications]);
-    void this.persistNotificationsToBackend([orgNotification, approverNotification]);
+    void this.persistNotificationsToBackend([orgNotification, approverNotification], { skipEmailDispatch: true });
 
     const emails = this.readStorage<SentEmail>(LS_EMAILS_KEY, SEED_EMAILS);
     this.writeStorage(LS_EMAILS_KEY, [newEmail, ...emails]);
@@ -1011,7 +1068,7 @@ class NotificationService {
     // Save notifications & emails
     const notifications = this.readStorage<AppNotification>(LS_NOTIFICATIONS_KEY, SEED_NOTIFICATIONS);
     this.writeStorage(LS_NOTIFICATIONS_KEY, [...notificationsToSave, ...notifications]);
-    void this.persistNotificationsToBackend(notificationsToSave);
+    void this.persistNotificationsToBackend(notificationsToSave, { skipEmailDispatch: true });
 
     const emails = this.readStorage<SentEmail>(LS_EMAILS_KEY, SEED_EMAILS);
     this.writeStorage(LS_EMAILS_KEY, [...emailsToSave.map((item) => item.email), ...emails]);
@@ -1124,7 +1181,7 @@ class NotificationService {
 
     const notifications = this.readStorage<AppNotification>(LS_NOTIFICATIONS_KEY, SEED_NOTIFICATIONS);
     this.writeStorage(LS_NOTIFICATIONS_KEY, [approverNotification, orgNotification, ...notifications]);
-    void this.persistNotificationsToBackend([approverNotification, orgNotification]);
+    void this.persistNotificationsToBackend([approverNotification, orgNotification], { skipEmailDispatch: true });
 
     const emails = this.readStorage<SentEmail>(LS_EMAILS_KEY, SEED_EMAILS);
     this.writeStorage(LS_EMAILS_KEY, [newEmail, ...emails]);
@@ -1209,7 +1266,7 @@ class NotificationService {
 
     const notifications = this.readStorage<AppNotification>(LS_NOTIFICATIONS_KEY, SEED_NOTIFICATIONS);
     this.writeStorage(LS_NOTIFICATIONS_KEY, [newNotification, ...notifications]);
-    void this.persistNotificationsToBackend([newNotification]);
+    void this.persistNotificationsToBackend([newNotification], { skipEmailDispatch: true });
 
     const emails = this.readStorage<SentEmail>(LS_EMAILS_KEY, SEED_EMAILS);
     this.writeStorage(LS_EMAILS_KEY, [newEmail, ...emails]);
@@ -1305,7 +1362,7 @@ class NotificationService {
 
     const existing = this.readStorage<AppNotification>(LS_NOTIFICATIONS_KEY, SEED_NOTIFICATIONS);
     this.writeStorage(LS_NOTIFICATIONS_KEY, [...createdNotifications, ...existing]);
-    void this.persistNotificationsToBackend(createdNotifications);
+    void this.persistNotificationsToBackend(createdNotifications, { skipEmailDispatch: true });
 
     if (createdEmails.length > 0) {
       const existingEmails = this.readStorage<SentEmail>(LS_EMAILS_KEY, SEED_EMAILS);
