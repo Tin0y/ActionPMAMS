@@ -14,12 +14,280 @@ var __export = (target, all) => {
 };
 
 // src/types.ts
+function formatUserRole(roleOrUser, optionalOrgId) {
+  if (!roleOrUser) return "User";
+  let role = "";
+  let orgId = optionalOrgId || "";
+  if (typeof roleOrUser === "object") {
+    const rLower = (roleOrUser.role || "").toLowerCase();
+    const dLower = (roleOrUser.displayRole || "").toLowerCase();
+    const sLower = (roleOrUser.selectedRole || "").toLowerCase();
+    const oUpper = (roleOrUser.orgId || "").toUpperCase();
+    if (roleOrUser.role === "ROLE_ADMIN" || rLower.includes("admin") || rLower === "sysad" || dLower === "sysad" || sLower === "sysad" || oUpper === "ADMIN") {
+      return "SysAd";
+    }
+    const email = (roleOrUser.email || "").toLowerCase();
+    const name = (roleOrUser.name || "").toLowerCase();
+    const isAdviser = roleOrUser.role === "ROLE_ADVISER" || roleOrUser.role === "Faculty Adviser" || roleOrUser.selectedRole === "Adviser" || dLower.includes("adviser") || email.includes(".adviser@") || name.includes("adviser");
+    if (isAdviser) {
+      let resolvedOrg = roleOrUser.parentOrg || roleOrUser.actualOrg || roleOrUser.orgId || optionalOrgId || "";
+      const rUpper = resolvedOrg.toUpperCase();
+      if (rUpper === "SSC" || rUpper.includes("SUPREME") || email.includes("ssc.adviser")) resolvedOrg = "SSC";
+      else if (rUpper === "CBIT" || rUpper.includes("BUSINESS") || email.includes("cbit.adviser")) resolvedOrg = "CBIT SEC";
+      else if (rUpper === "CELS" || rUpper.includes("ENVIRONMENT") || email.includes("cels.adviser")) resolvedOrg = "ELSSA";
+      else if (rUpper === "CESS" || rUpper.includes("EDUCATION") || email.includes("cess.adviser")) resolvedOrg = "CESS SO";
+      else if (rUpper === "CFMS" || rUpper === "CMFS" || rUpper.includes("FISHERIES") || email.includes("cfms.adviser")) resolvedOrg = "FIMSSO";
+      else if (rUpper === "KAABAG" || rUpper.includes("KAABAG") || email.includes("kaabag.adviser")) resolvedOrg = "KAABAG";
+      else if (rUpper === "SENSSO" || rUpper === "SENSO" || rUpper.includes("SENIOR") || email.includes("sensso.adviser")) resolvedOrg = "SenSSo";
+      if (resolvedOrg && resolvedOrg !== "ALL" && resolvedOrg !== "ADMIN") {
+        return resolvedOrg.endsWith(" Adviser") ? resolvedOrg : `${resolvedOrg} Adviser`;
+      }
+      return "Adviser";
+    }
+    if (roleOrUser.displayRole) {
+      return roleOrUser.displayRole;
+    }
+    if (roleOrUser.customRole) {
+      return roleOrUser.customRole;
+    }
+    if (roleOrUser.selectedRole && roleOrUser.selectedRole !== "Others") {
+      return roleOrUser.selectedRole;
+    }
+    role = roleOrUser.role || "";
+    if (!orgId) orgId = roleOrUser.orgId || roleOrUser.orgName || "";
+  } else {
+    role = roleOrUser;
+  }
+  const orgLower = (orgId || "").toLowerCase();
+  if (orgLower.includes("supreme student council") || orgLower === "ssc") {
+    orgId = "SSC";
+  } else if (orgLower.includes("business and information") || orgLower === "cbit") {
+    orgId = "CBIT";
+  } else if (orgLower.includes("education and social") || orgLower === "cess") {
+    orgId = "CESS";
+  } else if (orgLower.includes("education, letters") || orgLower === "cels") {
+    orgId = "CELS";
+  } else if (orgLower.includes("fisheries") || orgLower === "cfms") {
+    orgId = "CFMS";
+  } else if (orgLower.includes("kaabag")) {
+    orgId = "KAABAG";
+  }
+  const trimmed = role.trim();
+  switch (trimmed) {
+    case "ROLE_ADMIN":
+    case "Role_Admin":
+    case "role_admin":
+    case "System Administrator":
+    case "System Admin":
+    case "SysAd":
+    case "sysad":
+      return "SysAd";
+    case "ROLE_ORGANIZATION":
+    case "Role_Organization":
+    case "Student Organization":
+    case "Student Organization Officer":
+      if (typeof roleOrUser === "object" && roleOrUser.subOrg && roleOrUser.parentOrg && roleOrUser.subOrg !== roleOrUser.parentOrg) {
+        return "Mayor";
+      }
+      if (orgId && orgId !== "ALL" && orgId !== "ADMIN" && orgId !== "COLLEGE") {
+        if (orgId === "CBIT" || orgId === "CELS" || orgId === "CESS" || orgId === "CFMS") {
+          return "Governor";
+        }
+        if (orgId === "SSC" || orgId === "KAABAG" || orgId === "SENSSO") {
+          return "President";
+        }
+        return `${orgId} Officer`;
+      }
+      return "Student Organization Officer";
+    case "ROLE_ADVISER":
+    case "Role_Adviser":
+    case "Faculty Adviser":
+    case "Adviser": {
+      let resolvedOrg = orgId;
+      const rUpper = (orgId || "").toUpperCase();
+      if (rUpper === "SSC" || rUpper.includes("SUPREME")) resolvedOrg = "SSC";
+      else if (rUpper === "CBIT" || rUpper.includes("BUSINESS")) resolvedOrg = "CBIT SEC";
+      else if (rUpper === "CELS" || rUpper.includes("ENVIRONMENT")) resolvedOrg = "ELSSA";
+      else if (rUpper === "CESS" || rUpper.includes("EDUCATION")) resolvedOrg = "CESS SO";
+      else if (rUpper === "CFMS" || rUpper === "CMFS" || rUpper.includes("FISHERIES")) resolvedOrg = "FIMSSO";
+      else if (rUpper === "KAABAG" || rUpper.includes("KAABAG")) resolvedOrg = "KAABAG";
+      else if (rUpper === "SENSSO" || rUpper === "SENSO" || rUpper.includes("SENIOR")) resolvedOrg = "SenSSo";
+      if (resolvedOrg && resolvedOrg !== "ALL" && resolvedOrg !== "ADMIN") {
+        return resolvedOrg.endsWith(" Adviser") ? resolvedOrg : `${resolvedOrg} Adviser`;
+      }
+      return "Adviser";
+    }
+    case "ROLE_DEAN":
+    case "Role_Dean":
+    case "College Dean":
+    case "Dean / College Reviewer":
+      if (orgId && orgId !== "ALL" && orgId !== "ADMIN") {
+        return `${orgId} College Dean`;
+      }
+      return "College Dean";
+    case "ROLE_OSD":
+    case "Role_Osd":
+    case "OSD Officer":
+      return "OSD Officer";
+    case "OSD Director":
+      return "OSD Director";
+    case "ROLE_OVCSAS":
+    case "Role_Ovcsas":
+    case "OVCSAS Officer":
+      return "OVCSAS Officer";
+    case "ROLE_OC":
+    case "Role_Oc":
+    case "Office of the Chancellor":
+      return "Office of the Chancellor";
+    case "Org President":
+      if (orgId && orgId !== "ALL" && orgId !== "ADMIN" && orgId !== "COLLEGE") {
+        return `${orgId} President`;
+      }
+      return "Org President";
+    case "Org Treasurer":
+      if (orgId && orgId !== "ALL" && orgId !== "ADMIN" && orgId !== "COLLEGE") {
+        return `${orgId} Treasurer`;
+      }
+      return "Org Treasurer";
+    default:
+      if (trimmed.startsWith("ROLE_") || trimmed.startsWith("Role_")) {
+        const cleaned = trimmed.substring(5).replace(/_/g, " ").toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
+        if (cleaned.toLowerCase() === "organization" && orgId && orgId !== "ALL" && orgId !== "ADMIN") {
+          return `${orgId} Officer`;
+        }
+        return cleaned;
+      }
+      return trimmed;
+  }
+}
 var init_types = __esm({
   "src/types.ts"() {
   }
 });
 
 // src/utils/organizationUtils.ts
+function findMatchingOrgConfig(identifier, options) {
+  if (!identifier) return void 0;
+  const trimmed = identifier.trim();
+  const upper = trimmed.toUpperCase();
+  const canonical = canonicalOrgId(trimmed);
+  return options.find((o) => o.value === trimmed) || options.find((o) => o.value.toUpperCase() === upper || o.orgId.toUpperCase() === upper) || options.find(
+    (o) => o.category === "student_org" && (o.orgName.toLowerCase() === trimmed.toLowerCase() || canonical && canonicalOrgId(o.orgId) === canonical)
+  );
+}
+function detectAccountParentOrgAndRole(acc, options) {
+  const effectiveOptions = options && options.length > 0 ? options : ORGANIZATION_OPTIONS;
+  const orgId = (acc.orgId || "").toUpperCase();
+  const orgName = (acc.orgName || "").toLowerCase();
+  const role = (acc.role || "").toLowerCase();
+  const email = (acc.email || "").toLowerCase();
+  if (acc.role === "ROLE_ADMIN" || acc.role === "System Administrator" || acc.role === "SysAd" || acc.displayRole === "SysAd" || acc.selectedRole === "SysAd" || orgId === "ADMIN" || email === "admin@msunaawan.edu.ph" || email === "hazelanne.mapula@msunaawan.edu.ph" || role.includes("admin")) {
+    return {
+      parentOrg: "ADMIN",
+      subOrg: "",
+      selectedRole: "SysAd",
+      customRole: ""
+    };
+  }
+  let parentOrg = acc.parentOrg || "";
+  let subOrg = acc.subOrg || "";
+  if (parentOrg) {
+    const matchedParent = findMatchingOrgConfig(parentOrg, effectiveOptions);
+    if (matchedParent) {
+      parentOrg = matchedParent.value;
+    }
+  }
+  if (!parentOrg) {
+    if (orgId === "OVCSAS" || orgName.includes("vice chancellor")) {
+      parentOrg = "OVCSAS";
+    } else if (orgId === "OSD" || orgName.includes("office of student development")) {
+      parentOrg = "OSD";
+    } else if (acc.role === "ROLE_DEAN" || orgId === "COLLEGE" || role.includes("dean")) {
+      parentOrg = "College Dean";
+    } else {
+      const matchedByOrg = findMatchingOrgConfig(acc.orgId || "", effectiveOptions) || findMatchingOrgConfig(acc.orgName || "", effectiveOptions) || findMatchingOrgConfig(acc.actualOrg || "", effectiveOptions);
+      if (matchedByOrg) {
+        parentOrg = matchedByOrg.value;
+      } else if (orgId === "SSC" || orgName.includes("supreme student council") || email.includes("ssc.adviser")) {
+        parentOrg = "SSC";
+      } else if (orgId === "CBIT" || orgName.includes("business and information technology") || email.includes("cbit.adviser")) {
+        parentOrg = "CBIT SEC";
+      } else if (orgId === "CELS" || orgName.includes("environmental and life sciences") || orgName.includes("environment and life sciences") || email.includes("cels.adviser")) {
+        parentOrg = findMatchingOrgConfig("CELS", effectiveOptions)?.value || "ELSSA";
+      } else if (orgId === "CESS" || orgName.includes("education and social sciences") || email.includes("cess.adviser")) {
+        parentOrg = findMatchingOrgConfig("CESS", effectiveOptions)?.value || "CESS SO";
+      } else if (orgId === "CFMS" || orgId === "CMFS" || orgName.includes("marine and fisheries") || orgName.includes("fisheries and marine") || email.includes("cfms.adviser")) {
+        parentOrg = findMatchingOrgConfig("CMFS", effectiveOptions)?.value || "FIMSSO";
+      } else if (orgId === "KAABAG" || orgName.includes("kaabag") || email.includes("kaabag.adviser")) {
+        parentOrg = findMatchingOrgConfig("KAABAG", effectiveOptions)?.value || "KAABAG";
+      } else if (orgId === "SENSSO" || orgId === "SENSO" || orgName.includes("senior student") || email.includes("sensso.adviser")) {
+        parentOrg = findMatchingOrgConfig("SENSSO", effectiveOptions)?.value || "SENSSO";
+      } else {
+        parentOrg = acc.actualOrg || acc.orgId || effectiveOptions.find((o) => o.category === "student_org")?.value || "SSC";
+      }
+    }
+  }
+  const conf = findMatchingOrgConfig(parentOrg, effectiveOptions);
+  if (!subOrg) {
+    if (acc.actualOrg && acc.actualOrg !== parentOrg) {
+      subOrg = acc.actualOrg;
+    } else if (conf?.subOrgs && conf.subOrgs.length > 0) {
+      subOrg = parentOrg;
+    }
+  }
+  const isAdviser = acc.role === "ROLE_ADVISER" || acc.role === "Faculty Adviser" || acc.role === "Organization Adviser" || acc.selectedRole === "Adviser" || acc.displayRole && acc.displayRole.toLowerCase().includes("adviser") || email.includes(".adviser@") || acc.name && acc.name.toLowerCase().includes("adviser");
+  if (isAdviser) {
+    return {
+      parentOrg,
+      subOrg,
+      selectedRole: "Adviser",
+      customRole: ""
+    };
+  }
+  let selectedRole = acc.selectedRole || "";
+  let customRole = acc.customRole || "";
+  if (conf) {
+    if (!selectedRole) {
+      const roleLower = (acc.role || "").toLowerCase();
+      const cleanDisplayRole = (acc.displayRole || "").trim();
+      const displayLower = cleanDisplayRole.toLowerCase();
+      const isGenericSystemDisplay = !cleanDisplayRole || displayLower.startsWith("role_") || displayLower === "student organization officer" || displayLower === "organization officer" || displayLower === "student organization";
+      const matched = conf.roles.find((r) => r.toLowerCase() === (cleanDisplayRole || acc.role || "").toLowerCase());
+      if (matched) {
+        selectedRole = matched;
+      } else if (!isGenericSystemDisplay) {
+        selectedRole = "Others";
+        customRole = cleanDisplayRole;
+      } else if (parentOrg === "College Dean" && acc.collegeId) {
+        const deanPos = `${acc.collegeId} Dean`;
+        selectedRole = conf.roles.includes(deanPos) ? deanPos : "Others";
+      } else if (roleLower.includes("president") && conf.roles.includes("President")) {
+        selectedRole = "President";
+      } else if (roleLower.includes("governor") && conf.roles.includes("Governor")) {
+        selectedRole = "Governor";
+      } else if (roleLower.includes("vice-president") || roleLower.includes("vice president")) {
+        selectedRole = "Vice-President";
+      } else if (roleLower.includes("secretary")) {
+        selectedRole = conf.roles.includes("Secretary") ? "Secretary" : conf.roles.includes("General Secretary") ? "General Secretary" : "Others";
+      } else if (roleLower.includes("director") && conf.roles.includes("Director for Student Development")) {
+        selectedRole = "Director for Student Development";
+      } else if (roleLower.includes("vice chancellor") && conf.roles.includes("Vice Chancellor for Student Affairs and Services")) {
+        selectedRole = "Vice Chancellor for Student Affairs and Services";
+      } else if (roleLower.includes("staff") && conf.roles.includes("Staff")) {
+        selectedRole = "Staff";
+      } else if (conf.organizationType === "COLLEGE" && subOrg && subOrg !== parentOrg && conf.roles.includes("Mayor")) {
+        selectedRole = "Mayor";
+      } else if (conf.roles.length > 0 && (acc.role === "ROLE_ORGANIZATION" || acc.role === "Org President")) {
+        selectedRole = conf.roles[0];
+      } else {
+        selectedRole = conf.roles[0] || "Others";
+      }
+    } else if (selectedRole === "Others" && !customRole) {
+      customRole = acc.displayRole || "";
+    }
+  }
+  return { parentOrg, subOrg, selectedRole, customRole };
+}
 function canonicalOrgId(raw) {
   if (!raw) return "";
   const upper = raw.trim().toUpperCase();
@@ -72,7 +340,7 @@ function isActivityTaggedForOrg(activity, orgId) {
     return isSameOrg(resolved, cleanOrg) || isSameOrg(tag, cleanOrg);
   });
 }
-var ORGANIZATION_OPTIONS;
+var ORGANIZATION_OPTIONS, getAccountDisplayRole;
 var init_organizationUtils = __esm({
   "src/utils/organizationUtils.ts"() {
     init_types();
@@ -168,6 +436,65 @@ var init_organizationUtils = __esm({
         organizationType: "COLLEGE"
       }
     ];
+    getAccountDisplayRole = (acc) => {
+      if (!acc) return "User";
+      const role = (acc.role || "").toLowerCase();
+      const orgId = (acc.orgId || "").toUpperCase();
+      const email = (acc.email || "").toLowerCase();
+      if (acc.role === "ROLE_ADMIN" || acc.role === "SysAd" || acc.role === "System Administrator" || acc.displayRole === "SysAd" || acc.selectedRole === "SysAd" || orgId === "ADMIN" || email === "admin@msunaawan.edu.ph" || email === "hazelanne.mapula@msunaawan.edu.ph" || role.includes("admin")) {
+        return "SysAd";
+      }
+      const isAdviser = acc.role === "ROLE_ADVISER" || acc.role === "Faculty Adviser" || acc.role === "Organization Adviser" || acc.selectedRole === "Adviser" || acc.displayRole && acc.displayRole.toLowerCase().includes("adviser") || email.includes(".adviser@") || acc.name && acc.name.toLowerCase().includes("adviser");
+      if (isAdviser) {
+        let orgLabel = acc.parentOrg || acc.actualOrg || "";
+        if (!orgLabel || orgLabel === "COLLEGE" || orgLabel === "ALL") {
+          if (orgId === "SSC" || email.includes("ssc.adviser")) orgLabel = "SSC";
+          else if (orgId === "CBIT" || email.includes("cbit.adviser")) orgLabel = "CBIT SEC";
+          else if (orgId === "CELS" || email.includes("cels.adviser")) orgLabel = "ELSSA";
+          else if (orgId === "CESS" || email.includes("cess.adviser")) orgLabel = "CESS SO";
+          else if (orgId === "CFMS" || orgId === "CMFS" || email.includes("cfms.adviser")) orgLabel = "FIMSSO";
+          else if (orgId === "KAABAG" || email.includes("kaabag.adviser")) orgLabel = "KAABAG";
+          else if (orgId === "SENSSO" || orgId === "SENSO" || email.includes("sensso.adviser")) orgLabel = "SenSSo";
+          else if (acc.orgName) {
+            const onLower = acc.orgName.toLowerCase();
+            if (onLower.includes("supreme student")) orgLabel = "SSC";
+            else if (onLower.includes("business and information")) orgLabel = "CBIT SEC";
+            else if (onLower.includes("environment and life")) orgLabel = "ELSSA";
+            else if (onLower.includes("education and social")) orgLabel = "CESS SO";
+            else if (onLower.includes("fisheries and marine")) orgLabel = "FIMSSO";
+            else if (onLower.includes("kaabag")) orgLabel = "KAABAG";
+            else if (onLower.includes("senior student")) orgLabel = "SenSSo";
+            else orgLabel = acc.orgId || "Org";
+          } else {
+            orgLabel = acc.orgId || "Org";
+          }
+        }
+        const conf = ORGANIZATION_OPTIONS.find((o) => o.value === orgLabel || o.orgId === orgLabel);
+        if (conf) {
+          orgLabel = conf.value;
+        }
+        return orgLabel.endsWith(" Adviser") ? orgLabel : `${orgLabel} Adviser`;
+      }
+      const cleanDisplay = (acc.displayRole || "").trim();
+      const cleanDisplayLower = cleanDisplay.toLowerCase();
+      if (cleanDisplay && !cleanDisplayLower.startsWith("role_") && cleanDisplayLower !== "student organization officer" && cleanDisplayLower !== "organization officer") {
+        return cleanDisplay;
+      }
+      if (acc.customRole) {
+        return acc.customRole;
+      }
+      if (acc.selectedRole && acc.selectedRole !== "Others") {
+        return acc.selectedRole;
+      }
+      const detected = detectAccountParentOrgAndRole(acc);
+      if (detected.selectedRole && detected.selectedRole !== "Others") {
+        return detected.selectedRole;
+      }
+      if (detected.customRole) {
+        return detected.customRole;
+      }
+      return formatUserRole(acc);
+    };
   }
 });
 
@@ -6866,6 +7193,42 @@ function resolvePresidentFromUsers(org) {
   });
   return match?.name?.trim() || "";
 }
+function mergeAccountMembersIntoOrg(org) {
+  const existing = Array.isArray(org.membersList) ? [...org.membersList] : [];
+  const users = userRepository.findAll();
+  for (const u of users) {
+    if (u.isActive === false) continue;
+    const primaryRole = (u.role || "").toUpperCase();
+    if (["ROLE_ADMIN", "ROLE_OSD", "ROLE_OVCSAS", "ROLE_DEAN", "ROLE_ADVISER"].includes(primaryRole)) {
+      continue;
+    }
+    const belongsToOrg = isSameOrg(u.orgId, org.id) || isSameOrg(u.orgId, org.acronym) || isSameOrg(u.actualOrg, org.id) || isSameOrg(u.actualOrg, org.acronym);
+    if (!belongsToOrg) continue;
+    const fullName = (u.name || `${u.firstName || ""} ${u.lastName || ""}`.trim() || u.email || "").trim();
+    const emailLower = (u.email || "").trim().toLowerCase();
+    const nameLower = fullName.toLowerCase();
+    const alreadyExists = existing.some((m) => {
+      const mEmail = (m.email || "").trim().toLowerCase();
+      const mName = (m.fullName || `${m.firstName || ""} ${m.lastName || ""}`.trim()).toLowerCase();
+      return emailLower && mEmail === emailLower || nameLower && mName === nameLower || m.id === `acc-${u.id}`;
+    });
+    if (!alreadyExists && fullName) {
+      existing.push({
+        id: `acc-${u.id}`,
+        firstName: u.firstName || fullName.split(" ")[0] || "",
+        lastName: u.lastName || fullName.split(" ").slice(1).join(" ") || "",
+        fullName,
+        email: u.email,
+        role: getAccountDisplayRole(u)
+      });
+    }
+  }
+  return {
+    ...org,
+    president: resolvePresidentFromUsers(org),
+    membersList: existing
+  };
+}
 organizationController.get("/public", (_req, res) => {
   const orgs = organizationRepository.findAll().filter((org) => org.status !== "Inactive" && !["ADMIN", "COLLEGE"].includes((org.id || "").toUpperCase())).map((org) => ({
     id: org.id,
@@ -6909,14 +7272,11 @@ organizationController.get("/", (req, res) => {
   if (rejectImpersonationAttempt(req, res)) return;
   const orgs = organizationRepository.findAll();
   const sanitizedOrgs = orgs.map((org) => {
-    const withDbPresident = {
-      ...org,
-      president: resolvePresidentFromUsers(org)
-    };
+    const enriched = mergeAccountMembersIntoOrg(org);
     if (canViewOrgPrivateData(req.authUser, org.id)) {
-      return normalizeOrgCounts(withDbPresident);
+      return normalizeOrgCounts(enriched);
     }
-    return sanitizeOrgForExternal(withDbPresident);
+    return sanitizeOrgForExternal(enriched);
   });
   const response = {
     timestamp: (/* @__PURE__ */ new Date()).toISOString(),
@@ -6939,7 +7299,8 @@ organizationController.get("/:id", (req, res) => {
     });
   }
   const isAuth = canViewOrgPrivateData(req.authUser, org.id);
-  const data = isAuth ? normalizeOrgCounts(org) : sanitizeOrgForExternal(org);
+  const enriched = mergeAccountMembersIntoOrg(org);
+  const data = isAuth ? normalizeOrgCounts(enriched) : sanitizeOrgForExternal(enriched);
   return res.status(200).json({
     timestamp: (/* @__PURE__ */ new Date()).toISOString(),
     status: 200,
@@ -6968,7 +7329,7 @@ organizationController.get("/:id/members", (req, res) => {
       message: `403 Forbidden: Access to ${org.name} (${org.id}) members is restricted to authorized members and reviewers of this organization.`
     });
   }
-  const members = org.membersList || [];
+  const members = mergeAccountMembersIntoOrg(org).membersList || [];
   return res.status(200).json({
     timestamp: (/* @__PURE__ */ new Date()).toISOString(),
     status: 200,

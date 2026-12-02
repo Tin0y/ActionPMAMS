@@ -2,8 +2,8 @@ import { Router, Request, Response } from 'express';
 import { organizationRepository } from '../repositories/OrganizationRepository';
 import { userRepository } from '../repositories/UserRepository';
 import { ApiResponse } from '../entities/types';
-import { StudentOrganization } from '../../src/types';
-import { isSameOrg } from '../../src/utils/organizationUtils';
+import { StudentOrganization, OrganizationMember } from '../../src/types';
+import { getAccountDisplayRole, isSameOrg } from '../../src/utils/organizationUtils';
 import {
   AuthenticatedRequest,
   requireAdmin,
@@ -33,6 +33,51 @@ function resolvePresidentFromUsers(org: StudentOrganization): string {
   });
 
   return match?.name?.trim() || '';
+}
+
+function mergeAccountMembersIntoOrg(org: StudentOrganization): StudentOrganization {
+  const existing: OrganizationMember[] = Array.isArray(org.membersList) ? [...org.membersList] : [];
+  const users = userRepository.findAll();
+
+  for (const u of users) {
+    if (u.isActive === false) continue;
+    const primaryRole = (u.role || '').toUpperCase();
+    if (['ROLE_ADMIN', 'ROLE_OSD', 'ROLE_OVCSAS', 'ROLE_DEAN', 'ROLE_ADVISER'].includes(primaryRole)) {
+      continue;
+    }
+    const belongsToOrg =
+      isSameOrg(u.orgId, org.id) ||
+      isSameOrg(u.orgId, org.acronym) ||
+      isSameOrg(u.actualOrg, org.id) ||
+      isSameOrg(u.actualOrg, org.acronym);
+    if (!belongsToOrg) continue;
+
+    const fullName = (u.name || `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.email || '').trim();
+    const emailLower = (u.email || '').trim().toLowerCase();
+    const nameLower = fullName.toLowerCase();
+    const alreadyExists = existing.some((m) => {
+      const mEmail = (m.email || '').trim().toLowerCase();
+      const mName = (m.fullName || `${m.firstName || ''} ${m.lastName || ''}`.trim()).toLowerCase();
+      return (emailLower && mEmail === emailLower) || (nameLower && mName === nameLower) || m.id === `acc-${u.id}`;
+    });
+
+    if (!alreadyExists && fullName) {
+      existing.push({
+        id: `acc-${u.id}`,
+        firstName: u.firstName || fullName.split(' ')[0] || '',
+        lastName: u.lastName || fullName.split(' ').slice(1).join(' ') || '',
+        fullName,
+        email: u.email,
+        role: getAccountDisplayRole(u)
+      });
+    }
+  }
+
+  return {
+    ...org,
+    president: resolvePresidentFromUsers(org),
+    membersList: existing
+  };
 }
 
 /**
@@ -102,14 +147,11 @@ organizationController.get('/', (req: AuthenticatedRequest, res: Response) => {
 
   const orgs = organizationRepository.findAll();
   const sanitizedOrgs = orgs.map(org => {
-    const withDbPresident: StudentOrganization = {
-      ...org,
-      president: resolvePresidentFromUsers(org)
-    };
+    const enriched = mergeAccountMembersIntoOrg(org);
     if (canViewOrgPrivateData(req.authUser, org.id)) {
-      return normalizeOrgCounts(withDbPresident);
+      return normalizeOrgCounts(enriched);
     }
-    return sanitizeOrgForExternal(withDbPresident);
+    return sanitizeOrgForExternal(enriched);
   });
 
   const response: ApiResponse<any[]> = {
@@ -140,7 +182,8 @@ organizationController.get('/:id', (req: AuthenticatedRequest, res: Response) =>
   }
 
   const isAuth = canViewOrgPrivateData(req.authUser, org.id);
-  const data = isAuth ? normalizeOrgCounts(org) : sanitizeOrgForExternal(org);
+  const enriched = mergeAccountMembersIntoOrg(org);
+  const data = isAuth ? normalizeOrgCounts(enriched) : sanitizeOrgForExternal(enriched);
 
   return res.status(200).json({
     timestamp: new Date().toISOString(),
@@ -180,7 +223,7 @@ organizationController.get('/:id/members', (req: AuthenticatedRequest, res: Resp
     });
   }
 
-  const members = org.membersList || [];
+  const members = mergeAccountMembersIntoOrg(org).membersList || [];
   return res.status(200).json({
     timestamp: new Date().toISOString(),
     status: 200,
