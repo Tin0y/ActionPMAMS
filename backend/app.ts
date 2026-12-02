@@ -69,7 +69,17 @@ export async function ensureBackendReady(options?: { runSchemaSync?: boolean }):
 export function createApiApp(options?: { enableServerlessHydration?: boolean }): Express {
   const app = express();
   app.disable('x-powered-by');
+  app.set('etag', false);
   app.set('trust proxy', 1);
+
+  // Never allow browser/proxy/bfcache caching of authenticated API responses
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private, max-age=0');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    res.setHeader('Vary', 'Cookie');
+    next();
+  });
 
   // Request logger
   app.use((req, res, next) => {

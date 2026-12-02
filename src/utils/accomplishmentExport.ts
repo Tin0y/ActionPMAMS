@@ -1,5 +1,6 @@
 import { Activity, ActivityAccomplishmentForm, AccomplishmentRow } from '../types';
 import { MSUN_HEADER_IMG, MSUN_FOOTER_IMG } from './msunHeaderFooter';
+import { downloadHtmlDocumentAsPdf } from './htmlToPdfDownload';
 import { getAccomplishmentControlNo } from './accomplishmentDocxExport';
 import { getAttachmentName, getAttachmentUrl } from '../services/fileService';
 import { resolveImageUrlToDataUrl } from './docxImageHelper';
@@ -928,50 +929,17 @@ export async function downloadAccomplishmentAsHtml(
 }
 
 /**
- * Downloads the official Activity Accomplishment Report as a PDF by opening a print-ready iframe or window.
+ * Downloads the official Activity Accomplishment Report directly as a multi-page A4 PDF
+ * with official MSUN headers & footers on every page (no popup or print dialog).
  */
 export async function downloadAccomplishmentAsPdf(
   activity: Activity,
   formOverrides?: Partial<ActivityAccomplishmentForm>
 ): Promise<void> {
   const htmlContent = await generateAccomplishmentHtmlAsync(activity, formOverrides);
-
-  const printScript = `
-    <script>
-      window.addEventListener('load', function() {
-        setTimeout(function() { window.print(); }, 400);
-      });
-    <\/script>
-  `;
-  const printableHtml = htmlContent.replace('</head>', printScript + '</head>');
-
-  const blob = new Blob([printableHtml], { type: 'text/html;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-
-  const win = window.open(url, '_blank', 'width=900,height=700');
-  if (!win) {
-    const iframe = document.createElement('iframe');
-    iframe.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
-    document.body.appendChild(iframe);
-    const doc = iframe.contentWindow?.document || iframe.contentDocument;
-    if (doc) {
-      doc.open();
-      doc.write(printableHtml);
-      doc.close();
-      setTimeout(() => {
-        try { iframe.contentWindow?.print(); } catch { /* ignore */ }
-        setTimeout(() => {
-          if (document.body.contains(iframe)) document.body.removeChild(iframe);
-          URL.revokeObjectURL(url);
-        }, 30000);
-      }, 600);
-    }
-    return;
-  }
-
-  const cleanup = () => URL.revokeObjectURL(url);
-  win.addEventListener('afterprint', cleanup);
-  setTimeout(cleanup, 300000);
+  const controlNo = getAccomplishmentControlNo(activity, formOverrides);
+  const safeFilename = `${controlNo}_Activity_Accomplishment_Report.pdf`.replace(/[^a-zA-Z0-9_.-]/g, '_');
+  await downloadHtmlDocumentAsPdf(htmlContent, safeFilename);
 }
 
 /**

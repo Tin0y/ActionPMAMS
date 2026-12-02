@@ -8944,6 +8944,13 @@ userController.delete("/:id", requireAdmin, async (req, res) => {
 init_AuthService();
 import { Router as Router6 } from "express";
 var authController = Router6();
+authController.use((_req, res, next) => {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private, max-age=0");
+  res.setHeader("Pragma", "no-cache");
+  res.setHeader("Expires", "0");
+  res.setHeader("Vary", "Cookie");
+  next();
+});
 authController.get("/csrf-token", async (req, res) => {
   try {
     const token = extractSessionToken(req);
@@ -8991,6 +8998,7 @@ authController.post("/login", async (req, res) => {
     const selectedRole = typeof req.body?.selectedRole === "string" ? req.body.selectedRole : void 0;
     const ip = (typeof req.headers["x-forwarded-for"] === "string" ? req.headers["x-forwarded-for"].split(",")[0].trim() : "") || req.socket.remoteAddress || "unknown";
     const userAgent = typeof req.headers["user-agent"] === "string" ? req.headers["user-agent"] : "";
+    const previousToken = extractSessionToken(req);
     const result = await authService.authenticate(rawIdentifier, plainPassword, selectedRole, {
       ip,
       userAgent
@@ -9003,6 +9011,10 @@ authController.post("/login", async (req, res) => {
         success: false,
         code: result.code,
         message: result.message
+      });
+    }
+    if (previousToken && previousToken !== result.sessionToken) {
+      await authService.logout(previousToken).catch(() => {
       });
     }
     setSessionCookie(req, res, result.sessionToken, result.cookieMaxAge);
@@ -11155,7 +11167,7 @@ function csrfProtection(req, res, next) {
     return next();
   }
   const path = req.path || req.url || "";
-  if (path.endsWith("/auth/login") || path === "/login") {
+  if (path.endsWith("/auth/login") || path === "/login" || path.endsWith("/auth/logout") || path === "/logout") {
     return next();
   }
   const reqHost = req.headers["x-forwarded-host"] || req.headers.host || null;
@@ -11930,7 +11942,15 @@ async function ensureBackendReady(options) {
 function createApiApp(options) {
   const app2 = express2();
   app2.disable("x-powered-by");
+  app2.set("etag", false);
   app2.set("trust proxy", 1);
+  app2.use("/api", (_req, res, next) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private, max-age=0");
+    res.setHeader("Pragma", "no-cache");
+    res.setHeader("Expires", "0");
+    res.setHeader("Vary", "Cookie");
+    next();
+  });
   app2.use((req, res, next) => {
     if (req.originalUrl.startsWith("/api")) {
       const start = Date.now();

@@ -133,12 +133,20 @@ export async function loginWithCredentials(
       throw new Error('API_UNAVAILABLE');
     }
 
+    const sanitizedUser = payload.data ? sanitizeUserAccount(payload.data) : undefined;
+    if (sanitizedUser && !payload.requiresRoleSelection) {
+      try {
+        localStorage.setItem('msun_active_session_user', JSON.stringify(sanitizedUser));
+      } catch {}
+      broadcastAuthSync('LOGIN', sanitizedUser.id);
+    }
+
     return {
       ok: true,
       status: res.status,
       requiresRoleSelection: Boolean(payload.requiresRoleSelection),
       availableRoles: Array.isArray(payload.availableRoles) ? payload.availableRoles : [],
-      user: payload.data ? sanitizeUserAccount(payload.data) : undefined
+      user: sanitizedUser
     };
   } catch {
     // Graceful Cloud/Vercel fallback: if backend is unreachable (e.g. Vercel static hosting),
@@ -246,37 +254,77 @@ export async function loginWithCredentials(
   }
 }
 
+export const AUTH_SYNC_STORAGE_KEY = 'msun_auth_sync';
+export const AUTH_SYNC_CHANNEL_NAME = 'msun_auth_channel';
+
+export function broadcastAuthSync(event: 'LOGIN' | 'LOGOUT', userId?: string): void {
+  if (typeof window === 'undefined') return;
+  const payload = { event, userId: userId || null, at: Date.now() };
+  try {
+    localStorage.setItem(AUTH_SYNC_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // ignore storage errors
+  }
+  try {
+    if ('BroadcastChannel' in window) {
+      const ch = new BroadcastChannel(AUTH_SYNC_CHANNEL_NAME);
+      ch.postMessage(payload);
+      ch.close();
+    }
+  } catch {
+    // ignore BroadcastChannel errors
+  }
+}
+
+export function clearLocalSessionCaches(): void {
+  try {
+    localStorage.removeItem('msun_active_user_id');
+    localStorage.removeItem('msun_user_accounts');
+    localStorage.removeItem('msun_active_session_user');
+    localStorage.removeItem('msun_action_plan_activities');
+    localStorage.removeItem('msun_user_notifications');
+    localStorage.removeItem('msun_sent_emails');
+  } catch {
+    // ignore storage error
+  }
+  try {
+    if (typeof document !== 'undefined') {
+      document.cookie = 'apmams_csrf=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax';
+    }
+  } catch {
+    // ignore cookie error
+  }
+}
+
 export async function fetchSessionUser(): Promise<UserAccount | null> {
   try {
-    const res = await fetch('/api/auth/me', {
+    const res = await fetch(`/api/auth/me?_t=${Date.now()}`, {
       method: 'GET',
-      credentials: 'include'
+      credentials: 'include',
+      cache: 'no-store',
+      headers: {
+        'Cache-Control': 'no-cache, no-store, must-revalidate',
+        Pragma: 'no-cache'
+      }
     });
     if (!res.ok) {
-      if (res.status === 404 || res.status === 405) {
-        try {
-          const cached = localStorage.getItem('msun_active_session_user');
-          return cached ? JSON.parse(cached) : null;
-        } catch {
-          return null;
-        }
-      }
+      clearLocalSessionCaches();
       return null;
     }
     const payload = await res.json().catch(() => ({}));
-    if (!payload.success || !payload.data) return null;
+    if (!payload.success || !payload.data) {
+      clearLocalSessionCaches();
+      return null;
+    }
     const user = sanitizeUserAccount(payload.data);
     try {
       localStorage.setItem('msun_active_session_user', JSON.stringify(user));
     } catch {}
     return user;
   } catch {
-    try {
-      const cached = localStorage.getItem('msun_active_session_user');
-      return cached ? JSON.parse(cached) : null;
-    } catch {
-      return null;
-    }
+    // Never silently restore a stale/different account from localStorage when server validation fails
+    clearLocalSessionCaches();
+    return null;
   }
 }
 
@@ -305,6 +353,7 @@ export async function switchSessionRole(
     try {
       localStorage.setItem('msun_active_session_user', JSON.stringify(user));
     } catch {}
+    broadcastAuthSync('LOGIN', user.id);
     return {
       ok: true,
       status: res.status,
@@ -505,17 +554,13 @@ export async function changeCurrentUserPassword(
 }
 
 export async function logoutSession(): Promise<void> {
-  try {
-    localStorage.removeItem('msun_active_user_id');
-    localStorage.removeItem('msun_user_accounts');
-    localStorage.removeItem('msun_active_session_user');
-  } catch {
-    // ignore storage error
-  }
+  clearLocalSessionCaches();
+  broadcastAuthSync('LOGOUT');
   try {
     await fetch('/api/auth/logout', {
       method: 'POST',
       credentials: 'include',
+      cache: 'no-store',
       keepalive: true
     });
   } catch {

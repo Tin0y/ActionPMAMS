@@ -52,6 +52,9 @@ import {
   fetchSessionUser,
   switchSessionRole,
   logoutSession,
+  clearLocalSessionCaches,
+  AUTH_SYNC_STORAGE_KEY,
+  AUTH_SYNC_CHANNEL_NAME,
   fetchSanitizedUsersFromApi,
   createUserAccountApi,
   updateUserAccountApi,
@@ -160,6 +163,7 @@ const userAccounts = ref<UserAccount[]>(
 // Active Logged-in User Account: populated strictly via /api/auth/login or /api/auth/me
 const authenticatedUser = ref<UserAccount | null>(null);
 const isCheckingSession = ref(true);
+const sessionSplashMessage = ref('Restoring session...');
 
 const currentUser = computed<UserAccount | null>(() => authenticatedUser.value);
 
@@ -582,90 +586,63 @@ const stopNotificationPolling = () => {
   }
 };
 
-onMounted(async () => {
-  // 1. Validate server-side HttpOnly session cookie first
-  let sessionUser: UserAccount | null = null;
+let lastFocusSyncAt = 0;
+let authSyncChannel: BroadcastChannel | null = null;
+let isReverifyingSession = false;
+
+const applyLoggedOutClientState = () => {
+  isProfileModalOpen.value = false;
+  isLogoutPromptOpen.value = false;
+  stopNotificationPolling();
+  notificationService.disconnectStream();
+  authenticatedUser.value = null;
+  activities.value = [];
+  isLandingPageOpen.value = true;
+  clearLocalSessionCaches();
+};
+
+const reverifySessionFromServer = async () => {
+  if (isReverifyingSession) return;
+  isReverifyingSession = true;
   try {
-    sessionUser = await fetchSessionUser();
-    if (sessionUser) {
-      authenticatedUser.value = sessionUser;
-      currentModule.value = getInitialModule(sessionUser);
-      if (sessionUser.orgId && sessionUser.orgId !== 'ADMIN' && sessionUser.orgId !== 'COLLEGE') {
-        selectedOrgFilter.value = sessionUser.orgId as OrgId;
+    const serverUser = await fetchSessionUser();
+    const localUser = authenticatedUser.value;
+
+    if (!serverUser) {
+      if (localUser || !isLandingPageOpen.value) {
+        applyLoggedOutClientState();
+      }
+      return;
+    }
+
+    const serverRole = serverUser.activeRole || serverUser.role;
+    const localRole = localUser?.activeRole || localUser?.role;
+    const isDifferentUserOrRole =
+      !localUser ||
+      localUser.id !== serverUser.id ||
+      localRole !== serverRole;
+
+    if (isDifferentUserOrRole) {
+      authenticatedUser.value = serverUser;
+      currentModule.value = getInitialModule(serverUser);
+      if (serverUser.orgId && serverUser.orgId !== 'ADMIN' && serverUser.orgId !== 'COLLEGE') {
+        selectedOrgFilter.value = serverUser.orgId as OrgId;
       }
       isLandingPageOpen.value = false;
-    } else {
-      authenticatedUser.value = null;
-      isLandingPageOpen.value = true;
+      const isAdmin = serverRole === 'ROLE_ADMIN' || serverRole === 'System Administrator';
+      notificationService.connectStream();
+      startNotificationPolling();
+      await Promise.all([
+        syncFromBackendApi(isAdmin),
+        syncOptionsWithBackend(),
+        notificationService.syncNotificationsWithBackend()
+      ]);
     }
   } finally {
-    isCheckingSession.value = false;
+    isReverifyingSession = false;
   }
+};
 
-  // 2. Initialize collections
-  await initializeDatabaseCollections();
-
-  // Listen to live updates from backend sync & local storage
-  unsubActivities = subscribeToActivities((data) => {
-    activities.value = (data || []).filter(a => !isSenssoFy2027Activity(a)).map(normalizeActivity);
-  });
-
-  unsubUsers = subscribeToUserAccounts((data) => {
-    if (Array.isArray(data) && data.length > 0) {
-      userAccounts.value = data.map(sanitizeUserAccount);
-    }
-  });
-
-  if (sessionUser) {
-    const isAdmin = sessionUser.activeRole === 'ROLE_ADMIN' || sessionUser.role === 'ROLE_ADMIN' || sessionUser.role === 'System Administrator';
-    notificationService.connectStream();
-    startNotificationPolling();
-    await Promise.all([
-      syncFromBackendApi(isAdmin),
-      syncOptionsWithBackend(),
-      notificationService.syncNotificationsWithBackend()
-    ]);
-    openDeepLinkedActivityIfPresent();
-    if (isAdmin && userAccounts.value.length === 0) {
-      const serverUsers = await fetchSanitizedUsersFromApi();
-      if (serverUsers && serverUsers.length > 0) {
-        userAccounts.value = serverUsers;
-        try {
-          localStorage.setItem('msun_user_accounts', JSON.stringify(serverUsers));
-        } catch {}
-      }
-    }
-
-    // Ensure sessionUser's fresh database profile attributes (avatar, bio, role) are reflected in userAccounts
-    const currentIdx = userAccounts.value.findIndex(
-      u => u.id === sessionUser.id || u.email.toLowerCase() === sessionUser.email.toLowerCase()
-    );
-    if (currentIdx !== -1) {
-      userAccounts.value[currentIdx] = {
-        ...userAccounts.value[currentIdx],
-        ...sessionUser
-      };
-    }
-  }
-
-  unsubFolders = subscribeToActionPlanFolders((data) => {
-    if (Array.isArray(data)) {
-      actionPlanFolders.value = data;
-    }
-  });
-
-  unsubOrgs = subscribeToOrganizations((data) => {
-    if (Array.isArray(data)) {
-      organizations.value = data;
-    }
-  });
-
-  // If user is already authenticated and inside workspace on load, prime history so Back button is active
-  if (currentUser.value && !isLandingPageOpen.value) {
-    pushAppSessionHistory();
-  }
-
-let lastFocusSyncAt = 0;
 const handleRealtimeAlert = (e: Event) => {
   const customEvent = e as CustomEvent;
   const notif = customEvent.detail;
@@ -686,27 +663,165 @@ const handleRealtimeAlert = (e: Event) => {
 
 const handleWindowFocusRefresh = () => {
   if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-  if (!currentUser.value) return;
   const now = Date.now();
   if (now - lastFocusSyncAt < 15000) return;
   lastFocusSyncAt = now;
-  const role = currentUser.value.activeRole || currentUser.value.role;
-  const isAdmin = role === 'ROLE_ADMIN' || role === 'System Administrator';
-  syncFromBackendApi(isAdmin).catch(() => {});
-  syncOptionsWithBackend().catch(() => {});
-  notificationService.syncNotificationsWithBackend().catch(() => {});
+  void reverifySessionFromServer().then(() => {
+    if (!currentUser.value) return;
+    const role = currentUser.value.activeRole || currentUser.value.role;
+    const isAdmin = role === 'ROLE_ADMIN' || role === 'System Administrator';
+    syncFromBackendApi(isAdmin).catch(() => {});
+    syncOptionsWithBackend().catch(() => {});
+    notificationService.syncNotificationsWithBackend().catch(() => {});
+  });
 };
+
+const handlePageShow = (event: PageTransitionEvent) => {
+  // Always re-verify session against PostgreSQL when restored from bfcache or browser history
+  if (event.persisted || authenticatedUser.value || !isLandingPageOpen.value) {
+    void reverifySessionFromServer();
+  }
+};
+
+const handleCrossTabAuthEvent = (payload?: { event?: string; userId?: string | null }) => {
+  if (!payload || !payload.event) return;
+  if (payload.event === 'LOGOUT') {
+    applyLoggedOutClientState();
+  } else if (payload.event === 'LOGIN') {
+    if (!authenticatedUser.value || authenticatedUser.value.id !== payload.userId) {
+      void reverifySessionFromServer();
+    }
+  }
+};
+
+const handleStorageAuthSync = (e: StorageEvent) => {
+  if (e.key !== AUTH_SYNC_STORAGE_KEY || !e.newValue) return;
+  try {
+    handleCrossTabAuthEvent(JSON.parse(e.newValue));
+  } catch {
+    // ignore malformed storage sync event
+  }
+};
+
+onMounted(async () => {
+  // 1. Initialize local collections & live reactive subscriptions BEFORE backend sync
+  //    so synced PostgreSQL data immediately populates reactive Vue state.
+  sessionSplashMessage.value = 'Restoring session...';
+  let sessionUser: UserAccount | null = null;
+
+  try {
+    await initializeDatabaseCollections();
+
+    unsubActivities = subscribeToActivities((data) => {
+      activities.value = (data || []).filter(a => !isSenssoFy2027Activity(a)).map(normalizeActivity);
+    });
+
+    unsubUsers = subscribeToUserAccounts((data) => {
+      if (Array.isArray(data) && data.length > 0) {
+        userAccounts.value = data.map(sanitizeUserAccount);
+      }
+    });
+
+    unsubFolders = subscribeToActionPlanFolders((data) => {
+      if (Array.isArray(data)) {
+        actionPlanFolders.value = data;
+      }
+    });
+
+    unsubOrgs = subscribeToOrganizations((data) => {
+      if (Array.isArray(data)) {
+        organizations.value = data;
+      }
+    });
+
+    // 2. Validate server-side HttpOnly session cookie
+    sessionUser = await fetchSessionUser();
+    if (sessionUser) {
+      authenticatedUser.value = sessionUser;
+      currentModule.value = getInitialModule(sessionUser);
+      if (sessionUser.orgId && sessionUser.orgId !== 'ADMIN' && sessionUser.orgId !== 'COLLEGE') {
+        selectedOrgFilter.value = sessionUser.orgId as OrgId;
+      }
+
+      // 3. Hydrate all workspace data from PostgreSQL BEFORE revealing the dashboard
+      //    so the user never sees a brief "0 activities" empty state on load.
+      sessionSplashMessage.value = 'Loading workspace data...';
+      const isAdmin =
+        sessionUser.activeRole === 'ROLE_ADMIN' ||
+        sessionUser.role === 'ROLE_ADMIN' ||
+        sessionUser.role === 'System Administrator';
+      notificationService.connectStream();
+      startNotificationPolling();
+
+      await Promise.all([
+        syncFromBackendApi(isAdmin),
+        syncOptionsWithBackend(),
+        notificationService.syncNotificationsWithBackend()
+      ]);
+
+      if (isAdmin && userAccounts.value.length === 0) {
+        const serverUsers = await fetchSanitizedUsersFromApi();
+        if (serverUsers && serverUsers.length > 0) {
+          userAccounts.value = serverUsers;
+          try {
+            localStorage.setItem('msun_user_accounts', JSON.stringify(serverUsers));
+          } catch {}
+        }
+      }
+
+      // Ensure sessionUser's fresh database profile attributes (avatar, bio, role) are reflected in userAccounts
+      const currentIdx = userAccounts.value.findIndex(
+        u => u.id === sessionUser!.id || u.email.toLowerCase() === sessionUser!.email.toLowerCase()
+      );
+      if (currentIdx !== -1) {
+        userAccounts.value[currentIdx] = {
+          ...userAccounts.value[currentIdx],
+          ...sessionUser
+        };
+      }
+
+      isLandingPageOpen.value = false;
+      openDeepLinkedActivityIfPresent();
+    } else {
+      authenticatedUser.value = null;
+      isLandingPageOpen.value = true;
+    }
+  } finally {
+    isCheckingSession.value = false;
+  }
+
+  // If user is already authenticated and inside workspace on load, prime history so Back button is active
+  if (currentUser.value && !isLandingPageOpen.value) {
+    pushAppSessionHistory();
+  }
+
+  try {
+    if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
+      authSyncChannel = new BroadcastChannel(AUTH_SYNC_CHANNEL_NAME);
+      authSyncChannel.onmessage = (msg) => {
+        handleCrossTabAuthEvent(msg.data);
+      };
+    }
+  } catch {
+    authSyncChannel = null;
+  }
 
   window.addEventListener('resize', handleResize);
   window.addEventListener('msun-realtime-alert', handleRealtimeAlert);
   window.addEventListener('focus', handleWindowFocusRefresh);
   document.addEventListener('visibilitychange', handleWindowFocusRefresh);
+  window.addEventListener('pageshow', handlePageShow);
+  window.addEventListener('storage', handleStorageAuthSync);
   window.addEventListener('popstate', handlePopState);
   window.addEventListener('keydown', handleKeydown);
 });
 
 onUnmounted(() => {
   stopNotificationPolling();
+  if (authSyncChannel) {
+    authSyncChannel.close();
+    authSyncChannel = null;
+  }
   if (unsubActivities) unsubActivities();
   if (unsubUsers) unsubUsers();
   if (unsubFolders) unsubFolders();
@@ -715,6 +830,8 @@ onUnmounted(() => {
   window.removeEventListener('msun-realtime-alert', handleRealtimeAlert);
   window.removeEventListener('focus', handleWindowFocusRefresh);
   document.removeEventListener('visibilitychange', handleWindowFocusRefresh);
+  window.removeEventListener('pageshow', handlePageShow);
+  window.removeEventListener('storage', handleStorageAuthSync);
   window.removeEventListener('popstate', handlePopState);
   window.removeEventListener('keydown', handleKeydown);
 });
@@ -1483,51 +1600,73 @@ const handleCloseLanding = () => {
 const handleContinueAsUser = async (account: UserAccount) => {
   const effectiveUser = sanitizeUserAccount(account);
   const roleToUse = effectiveUser.activeRole || effectiveUser.role;
-  authenticatedUser.value = {
-    ...effectiveUser,
-    role: roleToUse,
-    activeRole: roleToUse
-  };
 
-  const targetModule = getInitialModule(authenticatedUser.value);
-  currentModule.value = targetModule;
-  currentTab.value = 'dashboard';
-  currentApprovalTab.value = 'dashboard';
-  currentAdminTab.value = 'dashboard';
-
-  const userIdx = userAccounts.value.findIndex(u => u.id === effectiveUser.id);
-  if (userIdx !== -1) {
-    userAccounts.value[userIdx] = effectiveUser;
-  }
-  try {
-    localStorage.setItem('msun_user_accounts', JSON.stringify(userAccounts.value));
-    localStorage.setItem('msun_active_session_user', JSON.stringify(authenticatedUser.value));
-  } catch {}
-  if (effectiveUser.orgId && effectiveUser.orgId !== 'ADMIN' && effectiveUser.orgId !== 'COLLEGE') {
-    selectedOrgFilter.value = effectiveUser.orgId as OrgId;
-  }
-  isLandingPageOpen.value = false;
-
-  const isAdmin = roleToUse === 'ROLE_ADMIN' || roleToUse === 'System Administrator';
-  notificationService.connectStream();
-  startNotificationPolling();
-  addToast('Session Activated', `Signed in as ${effectiveUser.name} (${formatRoleLabel(roleToUse)}).`, 'info');
-
-  await Promise.all([
-    syncFromBackendApi(isAdmin),
-    syncOptionsWithBackend(),
-    notificationService.syncNotificationsWithBackend()
-  ]);
-  openDeepLinkedActivityIfPresent();
+  // Keep loading splash visible while syncing workspace data from PostgreSQL so
+  // the dashboard never flashes an empty "0 activities" state right after sign-in.
+  sessionSplashMessage.value = 'Loading workspace data...';
+  isCheckingSession.value = true;
 
   try {
-    const rawOrgs = localStorage.getItem('msun_student_organizations');
-    if (!rawOrgs || rawOrgs === '[]') {
-      const seed = (INITIAL_ORGANIZATIONS && INITIAL_ORGANIZATIONS.length > 0) ? INITIAL_ORGANIZATIONS : ORGANIZATIONS;
-      localStorage.setItem('msun_student_organizations', JSON.stringify(seed));
-      organizations.value = seed;
+    authenticatedUser.value = {
+      ...effectiveUser,
+      role: roleToUse,
+      activeRole: roleToUse
+    };
+
+    const targetModule = getInitialModule(authenticatedUser.value);
+    currentModule.value = targetModule;
+    currentTab.value = 'dashboard';
+    currentApprovalTab.value = 'dashboard';
+    currentAdminTab.value = 'dashboard';
+
+    const userIdx = userAccounts.value.findIndex(u => u.id === effectiveUser.id);
+    if (userIdx !== -1) {
+      userAccounts.value[userIdx] = effectiveUser;
     }
-  } catch {}
+    try {
+      localStorage.setItem('msun_user_accounts', JSON.stringify(userAccounts.value));
+      localStorage.setItem('msun_active_session_user', JSON.stringify(authenticatedUser.value));
+    } catch {}
+    if (effectiveUser.orgId && effectiveUser.orgId !== 'ADMIN' && effectiveUser.orgId !== 'COLLEGE') {
+      selectedOrgFilter.value = effectiveUser.orgId as OrgId;
+    }
+
+    const isAdmin = roleToUse === 'ROLE_ADMIN' || roleToUse === 'System Administrator';
+    notificationService.connectStream();
+    startNotificationPolling();
+
+    await Promise.all([
+      syncFromBackendApi(isAdmin),
+      syncOptionsWithBackend(),
+      notificationService.syncNotificationsWithBackend()
+    ]);
+
+    if (isAdmin && userAccounts.value.length === 0) {
+      const serverUsers = await fetchSanitizedUsersFromApi();
+      if (serverUsers && serverUsers.length > 0) {
+        userAccounts.value = serverUsers;
+        try {
+          localStorage.setItem('msun_user_accounts', JSON.stringify(serverUsers));
+        } catch {}
+      }
+    }
+
+    try {
+      const rawOrgs = localStorage.getItem('msun_student_organizations');
+      if (!rawOrgs || rawOrgs === '[]') {
+        const seed = (INITIAL_ORGANIZATIONS && INITIAL_ORGANIZATIONS.length > 0) ? INITIAL_ORGANIZATIONS : ORGANIZATIONS;
+        localStorage.setItem('msun_student_organizations', JSON.stringify(seed));
+        organizations.value = seed;
+      }
+    } catch {}
+
+    isLandingPageOpen.value = false;
+    openDeepLinkedActivityIfPresent();
+    addToast('Session Activated', `Signed in as ${effectiveUser.name} (${formatRoleLabel(roleToUse)}).`, 'info');
+  } finally {
+    isCheckingSession.value = false;
+    sessionSplashMessage.value = 'Restoring session...';
+  }
 };
 
 const handleSwitchRole = async (newRole: UserRole) => {
@@ -1671,22 +1810,28 @@ const handleUpdateProfile = async (updatedData: Partial<UserAccount>) => {
 };
 
 const handleLogout = async () => {
-  isProfileModalOpen.value = false;
-  isLogoutPromptOpen.value = false;
-  stopNotificationPolling();
-  notificationService.disconnectStream();
-  authenticatedUser.value = null;
-  isLandingPageOpen.value = true;
+  sessionSplashMessage.value = 'Signing out...';
+  isCheckingSession.value = true;
+  applyLoggedOutClientState();
+
   try {
-    localStorage.removeItem('msun_active_session_user');
-    localStorage.removeItem('msun_active_user_id');
-    localStorage.removeItem('msun_user_accounts');
-    localStorage.removeItem('msun_action_plan_activities');
-  } catch {
-    // ignore
+    // Wait for backend session revocation & HttpOnly cookie clearing (capped at 3s)
+    // before presenting the landing page so closing the tab immediately after logout
+    // can never leave an active session cookie behind.
+    await Promise.race([
+      logoutSession(),
+      new Promise<void>((resolve) => setTimeout(resolve, 3000))
+    ]);
+  } finally {
+    try {
+      window.history.replaceState(null, '', window.location.pathname);
+    } catch {
+      // ignore history error
+    }
+    isCheckingSession.value = false;
+    sessionSplashMessage.value = 'Restoring session...';
+    addToast('Logged Out', 'You have been safely signed out and returned to the landing page.', 'info');
   }
-  addToast('Logged Out', 'You have been safely signed out and returned to the landing page.', 'info');
-  await logoutSession();
 };
 
 // Logout confirmation prompt state when clicking browser back button after signing in
@@ -1761,7 +1906,7 @@ const handleOpenLandingRequested = () => {
       class="fixed inset-0 flex flex-col items-center justify-center bg-[#F1F4FA] text-slate-700 z-50"
     >
       <div class="w-10 h-10 border-4 border-blue-900 border-t-transparent rounded-full animate-spin mb-3"></div>
-      <p class="text-xs font-bold tracking-wide text-slate-600">Restoring session...</p>
+      <p class="text-xs font-bold tracking-wide text-slate-600">{{ sessionSplashMessage }}</p>
     </div>
 
     <!-- Landing Page -->

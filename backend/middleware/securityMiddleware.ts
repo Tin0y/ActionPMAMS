@@ -173,9 +173,14 @@ export function csrfProtection(req: Request, res: Response, next: NextFunction):
     return next();
   }
 
-  // Exempt public unauthenticated sign-in endpoint
+  // Exempt public sign-in and logout endpoints so sign-out can never be blocked by a stale CSRF token
   const path = req.path || req.url || '';
-  if (path.endsWith('/auth/login') || path === '/login') {
+  if (
+    path.endsWith('/auth/login') ||
+    path === '/login' ||
+    path.endsWith('/auth/logout') ||
+    path === '/logout'
+  ) {
     return next();
   }
 

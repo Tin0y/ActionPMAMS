@@ -1,6 +1,7 @@
 import { Activity, ActivityDesignForm } from '../types';
 import { isCollegeOrg } from '../data/initialData';
 import { MSUN_HEADER_IMG, MSUN_FOOTER_IMG } from './msunHeaderFooter';
+import { downloadHtmlDocumentAsPdf } from './htmlToPdfDownload';
 import { resolveDadPreparedBySignatory, resolveDadOrgAcronym, getDadControlNo, resolveDadPoeLine } from './dadSignatories';
 export { downloadDadAsDocx, generateDadDocxBlob } from './dadDocxExport';
 export { resolveDadPreparedBySignatory, resolveDadOrgAcronym, getDadControlNo, resolveDadPoeLine } from './dadSignatories';
@@ -1038,58 +1039,16 @@ export function downloadDadAsHtml(activity: Activity, formOverrides?: Partial<Ac
 }
 
 /**
- * Downloads the official DAD form as a PDF by opening a print-ready iframe.
- * Uses the browser's native print engine so that CSS @page rules and the
- * fixed-position header/footer repeat correctly on every page — matching
- * the reference document format exactly.
+ * Downloads the official DAD form directly as a multi-page A4 PDF file
+ * with official MSUN headers & footers on every page (no popup or print dialog).
  */
 export async function downloadDadAsPdf(
   activity: Activity,
   formOverrides?: Partial<ActivityDesignForm>
 ): Promise<void> {
   const htmlContent = generateDadHtml(activity, formOverrides);
-
-  // Inject a print-trigger script so the window auto-prints when ready.
-  const printScript = `
-    <script>
-      window.addEventListener('load', function() {
-        setTimeout(function() { window.print(); }, 400);
-      });
-    <\/script>
-  `;
-  const printableHtml = htmlContent.replace('</head>', printScript + '</head>');
-
-  const blob = new Blob([printableHtml], { type: 'text/html;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-
-  // Open in a new window/tab — user sees the print dialog (Save as PDF).
-  const win = window.open(url, '_blank', 'width=900,height=700');
-  if (!win) {
-    // Popup blocked — fall back to iframe print.
-    const iframe = document.createElement('iframe');
-    iframe.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
-    document.body.appendChild(iframe);
-    const doc = iframe.contentWindow?.document || iframe.contentDocument;
-    if (doc) {
-      doc.open();
-      doc.write(printableHtml);
-      doc.close();
-      setTimeout(() => {
-        try { iframe.contentWindow?.print(); } catch { /* ignore */ }
-        setTimeout(() => {
-          if (document.body.contains(iframe)) document.body.removeChild(iframe);
-          URL.revokeObjectURL(url);
-        }, 30000);
-      }, 600);
-    }
-    return;
-  }
-
-  // Clean up the object URL after the window closes.
-  const cleanup = () => URL.revokeObjectURL(url);
-  win.addEventListener('afterprint', cleanup);
-  // Also clean up after 5 minutes as a safety net.
-  setTimeout(cleanup, 300000);
+  const sanitizedTitle = (activity.title || activity.id || 'DAD_Form').replace(/[^a-zA-Z0-9_-]/g, '_');
+  await downloadHtmlDocumentAsPdf(htmlContent, `MSUN_DAD_${sanitizedTitle}.pdf`);
 }
 
 /**

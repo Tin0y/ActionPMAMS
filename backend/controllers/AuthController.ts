@@ -10,6 +10,15 @@ import {
 
 export const authController = Router();
 
+// Strictly prevent browser, CDN, or history/bfcache caching of all auth endpoints
+authController.use((_req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private, max-age=0');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+  res.setHeader('Vary', 'Cookie');
+  next();
+});
+
 /**
  * GET /api/auth/csrf-token
  * Returns the CSRF token associated with the current session.
@@ -80,6 +89,8 @@ authController.post('/login', async (req: Request, res: Response) => {
       'unknown';
     const userAgent = typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : '';
 
+    const previousToken = extractSessionToken(req);
+
     const result = await authService.authenticate(rawIdentifier, plainPassword, selectedRole, {
       ip,
       userAgent
@@ -94,6 +105,11 @@ authController.post('/login', async (req: Request, res: Response) => {
         code: result.code,
         message: result.message
       });
+    }
+
+    // Revoke any previous session cookie so switching accounts never leaves an old session active
+    if (previousToken && previousToken !== result.sessionToken) {
+      await authService.logout(previousToken).catch(() => {});
     }
 
     setSessionCookie(req, res, result.sessionToken, result.cookieMaxAge);
