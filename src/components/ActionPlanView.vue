@@ -435,6 +435,15 @@ const getActivityPersonAssigned = (act: Activity): string => {
 // Activity Approval Status badge helper: in Action Plan, only Approved, Rejected, and Draft exist
 const getActivityApprovalStatus = (act: Activity): ActivityApprovalStatus => {
   if (act.actionPlanStatus === 'Rejected' || act.actionPlanDecision === 'Rejected' || act.status === 'Rejected' || act.approvalStatus === 'Rejected') return 'Rejected';
+  if (
+    act.status === 'DEFERRED' ||
+    act.approvalStatus === 'Deferred' ||
+    act.actionPlanStatus === 'Deferred' ||
+    act.actionPlanDecision === 'Deferred' ||
+    Boolean(act.deferReason || act.deferredRemarks)
+  ) {
+    return 'Deferred';
+  }
   if (act.actionPlanStatus === 'Approved' || act.actionPlanDecision === 'Approved' || act.isPlanConfirmed) return 'Fully Approved';
   return 'Draft';
 };
@@ -445,6 +454,8 @@ const getStatusBadgeConfig = (status: ActivityApprovalStatus) => {
       return { bg: 'bg-slate-100', text: 'text-slate-700', border: 'border-slate-300', label: 'Draft' };
     case 'Fully Approved':
       return { bg: 'bg-emerald-50', text: 'text-emerald-700', border: 'border-emerald-300', label: 'Approved' };
+    case 'Deferred':
+      return { bg: 'bg-amber-50', text: 'text-amber-800', border: 'border-amber-300', label: 'Deferred' };
     case 'Rejected':
       return { bg: 'bg-rose-50', text: 'text-rose-800', border: 'border-rose-300', label: 'Rejected' };
     default:
@@ -579,7 +590,7 @@ const isActivityConfirmed = (a: Activity): boolean => {
 
 // 1. Proposed Plan: Proposals in draft, or unconfirmed staged proposals
 const proposedActivities = computed(() => {
-  return filteredTableActivities.value.filter(a => getActivityApprovalStatus(a) === 'Draft' || a.isPlanConfirmed === false);
+  return filteredTableActivities.value;
 });
 
 // 2. Approved Plan: All approved activities for the plan
@@ -1785,9 +1796,9 @@ const handleCancelRejection = () => {
                       getStatusBadgeConfig(getActivityApprovalStatus(act)).text,
                       getStatusBadgeConfig(getActivityApprovalStatus(act)).border
                     ]"
-                    :title="getActivityApprovalStatus(act) !== 'Draft' ? 'Status locked: Approved and Rejected activities cannot be changed' : undefined"
+                    :title="getActivityApprovalStatus(act) === 'Fully Approved' || getActivityApprovalStatus(act) === 'Rejected' ? 'Status locked: Approved and Rejected activities cannot be changed' : undefined"
                   >
-                    <Lock v-if="getActivityApprovalStatus(act) !== 'Draft'" class="w-2.5 h-2.5 shrink-0" />
+                    <Lock v-if="getActivityApprovalStatus(act) === 'Fully Approved' || getActivityApprovalStatus(act) === 'Rejected'" class="w-2.5 h-2.5 shrink-0" />
                     <span>{{ getStatusBadgeConfig(getActivityApprovalStatus(act)).label }}</span>
                   </span>
                 </div>
@@ -2111,9 +2122,9 @@ const handleCancelRejection = () => {
                             getStatusBadgeConfig(getActivityApprovalStatus(act)).text,
                             getStatusBadgeConfig(getActivityApprovalStatus(act)).border
                           ]"
-                          :title="getActivityApprovalStatus(act) !== 'Draft' ? 'Status locked: Approved and Rejected activities cannot be changed' : undefined"
+                          :title="getActivityApprovalStatus(act) === 'Fully Approved' || getActivityApprovalStatus(act) === 'Rejected' ? 'Status locked: Approved and Rejected activities cannot be changed' : undefined"
                         >
-                          <Lock v-if="getActivityApprovalStatus(act) !== 'Draft'" class="w-2.5 h-2.5 shrink-0" />
+                          <Lock v-if="getActivityApprovalStatus(act) === 'Fully Approved' || getActivityApprovalStatus(act) === 'Rejected'" class="w-2.5 h-2.5 shrink-0" />
                           <span>{{ getStatusBadgeConfig(getActivityApprovalStatus(act)).label }}</span>
                         </span>
 
