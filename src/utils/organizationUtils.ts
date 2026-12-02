@@ -433,9 +433,21 @@ export function detectAccountParentOrgAndRole(
   if (conf) {
     if (!selectedRole) {
       const roleLower = (acc.role || '').toLowerCase();
-      const matched = conf.roles.find(r => r.toLowerCase() === (acc.displayRole || acc.role || '').toLowerCase());
+      const cleanDisplayRole = (acc.displayRole || '').trim();
+      const displayLower = cleanDisplayRole.toLowerCase();
+      const isGenericSystemDisplay =
+        !cleanDisplayRole ||
+        displayLower.startsWith('role_') ||
+        displayLower === 'student organization officer' ||
+        displayLower === 'organization officer' ||
+        displayLower === 'student organization';
+
+      const matched = conf.roles.find(r => r.toLowerCase() === (cleanDisplayRole || acc.role || '').toLowerCase());
       if (matched) {
         selectedRole = matched;
+      } else if (!isGenericSystemDisplay) {
+        selectedRole = 'Others';
+        customRole = cleanDisplayRole;
       } else if (parentOrg === 'College Dean' && acc.collegeId) {
         const deanPos = `${acc.collegeId} Dean`;
         selectedRole = conf.roles.includes(deanPos) ? deanPos : 'Others';
@@ -458,9 +470,6 @@ export function detectAccountParentOrgAndRole(
         selectedRole = 'Mayor';
       } else if (conf.roles.length > 0 && (acc.role === 'ROLE_ORGANIZATION' || acc.role === 'Org President')) {
         selectedRole = conf.roles[0]; // e.g. Governor for CBIT SEC
-      } else if (acc.displayRole && !acc.displayRole.toLowerCase().includes('officer')) {
-        selectedRole = 'Others';
-        customRole = acc.displayRole;
       } else {
         selectedRole = conf.roles[0] || 'Others';
       }
@@ -589,8 +598,15 @@ export const getAccountDisplayRole = (acc?: UserAccount | null): string => {
     return orgLabel.endsWith(' Adviser') ? orgLabel : `${orgLabel} Adviser`;
   }
 
-  if (acc.displayRole && !acc.displayRole.toLowerCase().endsWith(' officer')) {
-    return acc.displayRole;
+  const cleanDisplay = (acc.displayRole || '').trim();
+  const cleanDisplayLower = cleanDisplay.toLowerCase();
+  if (
+    cleanDisplay &&
+    !cleanDisplayLower.startsWith('role_') &&
+    cleanDisplayLower !== 'student organization officer' &&
+    cleanDisplayLower !== 'organization officer'
+  ) {
+    return cleanDisplay;
   }
   if (acc.customRole) {
     return acc.customRole;

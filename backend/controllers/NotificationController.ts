@@ -135,7 +135,7 @@ notificationController.post('/send-email', async (req: AuthenticatedRequest, res
       }
       try {
         const dbUsers = await query<{ email: string; full_name: string }>(
-          `SELECT email, full_name FROM apmams.users WHERE ${conditions.join(' AND ')} LIMIT 10`
+          `SELECT email, TRIM(COALESCE(first_name, '') || ' ' || COALESCE(last_name, '')) AS full_name FROM apmams.users WHERE ${conditions.join(' AND ')} LIMIT 10`
         );
         for (const u of dbUsers) {
           const email = (u.email || '').trim();

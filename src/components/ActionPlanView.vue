@@ -1605,7 +1605,7 @@ const handleCancelRejection = () => {
       <div class="bg-white rounded-2xl border border-[#E0E7F1] shadow-xs w-full min-w-0 max-w-full overflow-x-clip" id="action-plan-print-area">
         
         <!-- Official Header Block -->
-        <div class="p-4 sm:p-5 text-center border-b border-slate-300 bg-slate-50/95 backdrop-blur-xs space-y-1 sticky top-0 z-20 rounded-t-2xl shadow-2xs w-full min-w-0">
+        <div class="p-4 sm:p-5 text-center border-b border-slate-300 bg-slate-50 space-y-1 rounded-t-2xl w-full min-w-0 relative z-20">
           <h3 class="text-base sm:text-lg font-black tracking-wider text-slate-900 uppercase break-words">
             {{ currentTemplate.headerTitle || 'PLAN OF ACTIVITIES' }}
           </h3>
@@ -1900,12 +1900,12 @@ const handleCancelRejection = () => {
           </div>
 
           <!-- Official Action Plan Matrix Table -->
-          <div class="overflow-x-auto w-full touch-scroll relative rounded-b-2xl border-b border-slate-300">
+          <div class="overflow-auto max-h-[70vh] print:max-h-none print:overflow-visible w-full touch-scroll relative rounded-b-2xl border-b border-slate-300">
             <table 
               class="w-full text-left text-xs border-collapse min-w-[1280px]"
               :class="{ 'border border-slate-400': currentTemplate.showBorders !== false }"
             >
-              <thead>
+              <thead class="sticky top-0 z-20">
                 <!-- Row 1: Merged Headers & Single Headers -->
                 <tr 
                   :style="{ backgroundColor: currentTemplate.headerColor || '#800000', color: currentTemplate.headerTextColor || '#FFFFFF' }"
