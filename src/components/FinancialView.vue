@@ -33,6 +33,7 @@ import { INITIAL_ORGANIZATIONS, INITIAL_ACTIVITIES, isOrgMatch, getOrgTheme } fr
 import { getFiscalYears, subscribeToOrganizations, Unsubscribe } from '../services/db';
 import { isSameOrg } from '../utils/organizationUtils';
 import { isDeferredActivity } from '../utils/workflowTransitions';
+import { isActivityRejectedStatus } from '../utils/activityVisibility';
 
 const props = defineProps<{
   activities?: Activity[];
@@ -153,10 +154,27 @@ const scrollRight = () => {
   }
 };
 
-// All financial activities source (deferred plans are excluded from financial summaries & lists)
+// An activity's funds are only counted as disbursed once its Accomplishment Report
+// is completed AND the activity has finished final sign-off (Completed / Fully Approved).
+const isActivityCompleted = (act: Activity): boolean => {
+  if (!act?.accomplishmentForm?.isCompleted) return false;
+  const statusUpper = String(act.status || '').trim().toUpperCase();
+  const workflowUpper = String(act.workflowStatus || '').trim().toUpperCase();
+  const timeline = Array.isArray(act.timeline) ? act.timeline : [];
+  const finalStepCompleted = timeline.length > 0 && timeline[timeline.length - 1]?.status === 'completed';
+
+  return (
+    workflowUpper === 'COMPLETED' ||
+    statusUpper === 'COMPLETED' ||
+    finalStepCompleted ||
+    act.approvalStatus === 'Fully Approved'
+  );
+};
+
+// All financial activities source (deferred and rejected plans are excluded from financial summaries & lists)
 const allActivities = computed<Activity[]>(() => {
   const source = props.activities && props.activities.length > 0 ? props.activities : INITIAL_ACTIVITIES;
-  return source.filter(a => !isDeferredActivity(a));
+  return source.filter(a => !isDeferredActivity(a) && !isActivityRejectedStatus(a));
 });
 
 // Organization financial allocations computed dynamically from real activity records
@@ -167,13 +185,11 @@ const financialAllocations = computed(() => {
     const orgActs = allActivities.value.filter(a => isOrgMatch(a.orgId, orgCode) || isSameOrg(a.orgId, orgCode));
     const allocated = orgActs.reduce((sum, a) => sum + (a.allocatedBudget ?? a.designForm?.proposedBudget ?? a.budget ?? 0), 0);
     const disbursed = orgActs.reduce((sum, a) => {
+      if (!isActivityCompleted(a)) return sum;
       if (a.accomplishmentForm?.actualBudget !== undefined && a.accomplishmentForm.actualBudget > 0) {
         return sum + a.accomplishmentForm.actualBudget;
       }
-      if (a.accomplishmentForm?.isCompleted) {
-        return sum + (a.accomplishmentForm.proposedBudget ?? a.budget ?? 0);
-      }
-      return sum + (a.expenses ?? 0);
+      return sum + (a.accomplishmentForm?.proposedBudget ?? a.budget ?? 0);
     }, 0);
     const committed = Math.max(0, allocated - disbursed);
     let status = 'No Activity';
@@ -254,9 +270,9 @@ const selectedOrgActivities = computed(() => {
   }
 
   if (statusFilter.value === 'liquidated') {
-    list = list.filter(a => a.accomplishmentForm?.isCompleted);
+    list = list.filter(a => isActivityCompleted(a));
   } else if (statusFilter.value === 'pending') {
-    list = list.filter(a => !a.accomplishmentForm?.isCompleted);
+    list = list.filter(a => !isActivityCompleted(a));
   }
 
   return list;
@@ -287,22 +303,18 @@ const getDadBudget = (act: Activity): number => {
 };
 
 const hasAcrptBudget = (act: Activity): boolean => {
-  if (act.accomplishmentForm?.actualBudget !== undefined && act.accomplishmentForm.actualBudget > 0) return true;
-  if (act.accomplishmentForm?.isCompleted) return true;
-  return false;
+  return isActivityCompleted(act);
 };
 
 const getAcrptBudget = (act: Activity): number => {
+  if (!isActivityCompleted(act)) return 0;
   if (act.accomplishmentForm?.actualBudget !== undefined && act.accomplishmentForm.actualBudget > 0) {
     return act.accomplishmentForm.actualBudget;
   }
-  if (act.accomplishmentForm?.proposedBudget !== undefined && act.accomplishmentForm.isCompleted) {
+  if (act.accomplishmentForm?.proposedBudget !== undefined) {
     return act.accomplishmentForm.proposedBudget;
   }
-  if (act.accomplishmentForm?.isCompleted) {
-    return act.budget || 0;
-  }
-  return 0;
+  return act.budget || 0;
 };
 
 const getVariance = (act: Activity): number => {

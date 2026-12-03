@@ -4182,6 +4182,10 @@ function canModifyOrgActivity(user, targetOrgId) {
   return false;
 }
 function sanitizeActivityForCrossOrgCalendar(act) {
+  const actWithFinancials = act;
+  const safeBudget = Number(act.budget ?? act.totalBudget ?? act.amount ?? 0) || 0;
+  const safeAllocated = Number(actWithFinancials.allocatedBudget ?? act.designForm?.proposedBudget ?? safeBudget) || 0;
+  const safeExpenses = Number(actWithFinancials.expenses ?? 0) || 0;
   const redacted = {
     id: act.id,
     title: act.title,
@@ -4202,14 +4206,39 @@ function sanitizeActivityForCrossOrgCalendar(act) {
     workflowStatus: act.workflowStatus,
     approvalStage: act.approvalStage,
     approvalStageIndex: act.approvalStageIndex,
+    actionPlanStatus: act.actionPlanStatus,
+    actionPlanDecision: act.actionPlanDecision,
+    isPlanConfirmed: act.isPlanConfirmed,
     isActionPlanItem: act.isActionPlanItem,
     source: act.source,
     proposedBy: `${act.orgId} Organization`,
     description: "",
-    budget: 0,
-    amount: 0,
-    totalBudget: 0,
-    targetParticipants: 0
+    budget: safeBudget,
+    amount: safeBudget,
+    totalBudget: safeBudget,
+    allocatedBudget: safeAllocated,
+    expenses: safeExpenses,
+    fundSource: act.fundSource || act.designForm?.budgetSource,
+    lineItemBudget: act.lineItemBudget,
+    budgetLineItems: act.budgetLineItems,
+    targetParticipants: act.targetParticipants ?? 0,
+    timeline: Array.isArray(act.timeline) ? act.timeline.map((step) => ({
+      id: step.id,
+      title: step.title,
+      role: step.role,
+      status: step.status
+    })) : void 0,
+    designForm: act.designForm ? {
+      isCompleted: Boolean(act.designForm.isCompleted),
+      proposedBudget: act.designForm.proposedBudget ?? safeBudget,
+      budgetSource: act.designForm.budgetSource,
+      budgetaryRequirements: act.designForm.budgetaryRequirements
+    } : void 0,
+    accomplishmentForm: act.accomplishmentForm ? {
+      isCompleted: Boolean(act.accomplishmentForm.isCompleted),
+      proposedBudget: act.accomplishmentForm.proposedBudget ?? safeBudget,
+      actualBudget: act.accomplishmentForm.actualBudget ?? 0
+    } : void 0
   };
   return redacted;
 }
