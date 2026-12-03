@@ -2486,10 +2486,10 @@ var init_AuthService = __esm({
     BCRYPT_COST = 12;
     SESSION_COOKIE_NAME = "apmams_session";
     CSRF_COOKIE_NAME = "apmams_csrf";
-    SESSION_TTL_SECONDS = 8 * 60 * 60;
-    SESSION_IDLE_TIMEOUT_SECONDS = parseInt(
-      process.env.SESSION_IDLE_TIMEOUT_SECONDS || "3600",
-      10
+    SESSION_TTL_SECONDS = 24 * 60 * 60;
+    SESSION_IDLE_TIMEOUT_SECONDS = Math.max(
+      parseInt(process.env.SESSION_IDLE_TIMEOUT_SECONDS || "28800", 10) || 28800,
+      8 * 60 * 60
     );
     PENDING_ROLE_TTL_SECONDS = 5 * 60;
     PENDING_ROLE_SENTINEL = "__PENDING_ROLE_SELECTION__";

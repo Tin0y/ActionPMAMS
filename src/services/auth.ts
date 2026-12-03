@@ -296,7 +296,12 @@ export function clearLocalSessionCaches(): void {
   }
 }
 
-export async function fetchSessionUser(): Promise<UserAccount | null> {
+export type SessionCheckResult =
+  | { status: 'authenticated'; user: UserAccount }
+  | { status: 'unauthenticated'; code?: string; message?: string }
+  | { status: 'network_error' };
+
+export async function checkSessionStatus(): Promise<SessionCheckResult> {
   try {
     const res = await fetch(`/api/auth/me?_t=${Date.now()}`, {
       method: 'GET',
@@ -307,25 +312,45 @@ export async function fetchSessionUser(): Promise<UserAccount | null> {
         Pragma: 'no-cache'
       }
     });
-    if (!res.ok) {
+
+    if (res.status === 401 || res.status === 403) {
+      const payload = await res.json().catch(() => ({}));
       clearLocalSessionCaches();
-      return null;
+      return {
+        status: 'unauthenticated',
+        code: payload?.code,
+        message: payload?.message
+      };
     }
+
+    if (!res.ok) {
+      // Transient 5xx / proxy / cold-start error: do NOT treat as explicit logout
+      return { status: 'network_error' };
+    }
+
     const payload = await res.json().catch(() => ({}));
     if (!payload.success || !payload.data) {
       clearLocalSessionCaches();
-      return null;
+      return { status: 'unauthenticated', message: payload?.message };
     }
+
     const user = sanitizeUserAccount(payload.data);
     try {
       localStorage.setItem('msun_active_session_user', JSON.stringify(user));
     } catch {}
-    return user;
+    return { status: 'authenticated', user };
   } catch {
-    // Never silently restore a stale/different account from localStorage when server validation fails
-    clearLocalSessionCaches();
-    return null;
+    // Brief internet disconnect / aborted fetch: do NOT force logout
+    return { status: 'network_error' };
   }
+}
+
+export async function fetchSessionUser(): Promise<UserAccount | null> {
+  const result = await checkSessionStatus();
+  if (result.status === 'authenticated') {
+    return result.user;
+  }
+  return null;
 }
 
 export async function switchSessionRole(

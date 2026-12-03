@@ -49,6 +49,7 @@ import {
 } from './services/db';
 import { syncOptionsWithBackend } from './services/optionsService';
 import {
+  checkSessionStatus,
   fetchSessionUser,
   switchSessionRole,
   logoutSession,
@@ -605,16 +606,28 @@ const reverifySessionFromServer = async () => {
   if (isReverifyingSession) return;
   isReverifyingSession = true;
   try {
-    const serverUser = await fetchSessionUser();
+    const result = await checkSessionStatus();
+
+    // Never kick the user out on a transient internet blip or 5xx cold-start error
+    if (result.status === 'network_error') {
+      return;
+    }
+
     const localUser = authenticatedUser.value;
 
-    if (!serverUser) {
+    if (result.status === 'unauthenticated') {
       if (localUser || !isLandingPageOpen.value) {
         applyLoggedOutClientState();
+        addToast(
+          'Session Ended',
+          result.message || 'Your session expired or was signed out. Please sign in again.',
+          'warning'
+        );
       }
       return;
     }
 
+    const serverUser = result.user;
     const serverRole = serverUser.activeRole || serverUser.role;
     const localRole = localUser?.activeRole || localUser?.role;
     const isDifferentUserOrRole =
