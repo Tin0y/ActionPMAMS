@@ -590,6 +590,30 @@ function evaluateStepPermission(currentUser, activity, stepId) {
       reason: stepId === 1 ? "Please fill out and submit the Detailed Activity Design (DAD) form first." : "Approval locked: Detailed Activity Design (DAD) form has not been filled out and submitted yet."
     };
   }
+  const statusUpper = String(activity.status || "").trim().toUpperCase();
+  const approvalStatusUpper = String(activity.approvalStatus || "").trim().toUpperCase();
+  if (statusUpper === "DEFERRED" || statusUpper === "DEFERRED FOR REVISION" || approvalStatusUpper === "DEFERRED" || activity.approvalStage === "DEFERRED FOR REVISION") {
+    return {
+      canApprove: false,
+      canDefer: false,
+      canReject: false,
+      expectedRole: "ROLE_ORGANIZATION",
+      expectedOrg: orgName,
+      expectedTitle: `${orgName} Organization (Revision & Resubmission)`,
+      reason: `Activity is deferred for revision and returned to ${orgName}.`
+    };
+  }
+  if (statusUpper === "REJECTED" || approvalStatusUpper === "REJECTED") {
+    return {
+      canApprove: false,
+      canDefer: false,
+      canReject: false,
+      expectedRole: "ROLE_ORGANIZATION",
+      expectedOrg: orgName,
+      expectedTitle: "Rejected",
+      reason: "Activity has been rejected and can no longer be approved or deferred."
+    };
+  }
   const role = activeRole;
   const userOrgId = currentUser.orgId;
   const userCollegeId = currentUser.collegeId || currentUser.orgId;

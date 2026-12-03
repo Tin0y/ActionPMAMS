@@ -114,6 +114,7 @@ const isDeferred = computed(() => {
   if (!isDadCompleted.value) return false;
   return props.activity?.status === 'DEFERRED' || 
          props.activity?.status === 'DEFERRED FOR REVISION' || 
+         props.activity?.approvalStatus === 'Deferred' ||
          props.activity?.approvalStage === 'DEFERRED FOR REVISION';
 });
 
@@ -161,6 +162,14 @@ const canFillAccomplishment = computed(() => {
 
 const activeStagePermission = computed(() => {
   if (!props.activity) return { canApprove: false, canDefer: false, reason: '', expectedTitle: '' };
+  if (isDeferred.value) {
+    return {
+      canApprove: false,
+      canDefer: false,
+      reason: `Activity is deferred for revision and returned to ${props.activity.orgId}.`,
+      expectedTitle: `${props.activity.orgId} Organization (Revision Required)`
+    };
+  }
   if (!isDadCompleted.value) {
     return {
       canApprove: false,
@@ -1662,6 +1671,12 @@ const handleConfirmDeferFromModal = () => {
                   <span>Approval Locked • DAD Form has not been filled out yet</span>
                 </span>
               </template>
+              <template v-else-if="isDeferred">
+                <span class="text-xs font-semibold text-rose-800 bg-rose-50 border border-rose-200 px-3 py-1.5 rounded-lg flex items-center gap-1.5">
+                  <RotateCcw class="w-3.5 h-3.5 text-rose-600" />
+                  <span>Deferred for Revision • Returned to {{ activity.orgId }}</span>
+                </span>
+              </template>
               <template v-else-if="activeStagePermission.canApprove || activeStagePermission.canDefer">
                 <button
                   v-if="activeStagePermission.canApprove"
@@ -2049,7 +2064,13 @@ const handleConfirmDeferFromModal = () => {
 
             <!-- Approver Action Buttons: Approve, Defer (Authorized Approver ONLY) -->
             <div v-if="isApprovalModule" class="flex items-center justify-end gap-2.5 pt-3 mt-4 border-t border-slate-100 flex-wrap sm:flex-nowrap">
-              <template v-if="activeStagePermission.canApprove || activeStagePermission.canDefer">
+              <template v-if="isDeferred">
+                <span class="text-xs font-semibold text-rose-800 bg-rose-50 border border-rose-200 px-3 py-1.5 rounded-lg flex items-center gap-1.5">
+                  <RotateCcw class="w-3.5 h-3.5 text-rose-600" />
+                  <span>Deferred for Revision • Returned to {{ activity.orgId }}</span>
+                </span>
+              </template>
+              <template v-else-if="activeStagePermission.canApprove || activeStagePermission.canDefer">
                 <button
                   v-if="activeStagePermission.canApprove"
                   @click="isApproveModalOpen = true"

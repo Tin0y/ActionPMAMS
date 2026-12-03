@@ -660,6 +660,39 @@ export function evaluateStepPermission(
     };
   }
 
+  // CRITICAL: Once deferred or rejected, approver Approve/Defer actions must immediately lock
+  // until the organization revises and resubmits the activity.
+  const statusUpper = String(activity.status || '').trim().toUpperCase();
+  const approvalStatusUpper = String(activity.approvalStatus || '').trim().toUpperCase();
+  if (
+    statusUpper === 'DEFERRED' ||
+    statusUpper === 'DEFERRED FOR REVISION' ||
+    approvalStatusUpper === 'DEFERRED' ||
+    activity.approvalStage === 'DEFERRED FOR REVISION'
+  ) {
+    return {
+      canApprove: false,
+      canDefer: false,
+      canReject: false,
+      expectedRole: 'ROLE_ORGANIZATION',
+      expectedOrg: orgName,
+      expectedTitle: `${orgName} Organization (Revision & Resubmission)`,
+      reason: `Activity is deferred for revision and returned to ${orgName}.`
+    };
+  }
+
+  if (statusUpper === 'REJECTED' || approvalStatusUpper === 'REJECTED') {
+    return {
+      canApprove: false,
+      canDefer: false,
+      canReject: false,
+      expectedRole: 'ROLE_ORGANIZATION',
+      expectedOrg: orgName,
+      expectedTitle: 'Rejected',
+      reason: 'Activity has been rejected and can no longer be approved or deferred.'
+    };
+  }
+
   const role = activeRole;
   const userOrgId = currentUser.orgId;
   const userCollegeId = currentUser.collegeId || currentUser.orgId;

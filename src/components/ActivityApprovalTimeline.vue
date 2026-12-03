@@ -229,6 +229,7 @@ const isDeferred = computed<boolean>(() => {
   if (!isDadCompleted.value) return false;
   return props.activity.status === 'DEFERRED' || 
          props.activity.status === 'DEFERRED FOR REVISION' || 
+         props.activity.approvalStatus === 'Deferred' ||
          props.activity.approvalStage === 'DEFERRED FOR REVISION';
 });
 

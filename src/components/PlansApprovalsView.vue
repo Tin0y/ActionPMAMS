@@ -1589,7 +1589,7 @@ const filterByActionPlan = (fiscalYear: string) => {
 
             <div class="flex items-center gap-2 flex-wrap">
               <!-- If Deferred: allow Organization User to Resubmit -->
-              <template v-if="activity.status === 'DEFERRED' || activity.status === 'DEFERRED FOR REVISION'">
+              <template v-if="activity.status === 'DEFERRED' || activity.status === 'DEFERRED FOR REVISION' || activity.approvalStatus === 'Deferred'">
                 <button
                   v-if="isOrgUserForActivity(activity) || currentUser?.role === 'ROLE_ORGANIZATION' || currentUser?.role === 'Org President'"
                   @click="handleResubmitActivity(activity)"

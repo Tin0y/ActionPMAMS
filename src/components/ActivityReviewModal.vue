@@ -138,9 +138,16 @@ const permission = computed(() => {
 const displayApprovalStatus = computed<ActivityApprovalStatus>(() => {
   if (!props.activity) return 'Draft';
   if (isActivityRejectedStatus(props.activity)) return 'Rejected';
+  if (
+    props.activity.status === 'DEFERRED' ||
+    props.activity.status === 'DEFERRED FOR REVISION' ||
+    props.activity.approvalStatus === 'Deferred' ||
+    props.activity.approvalStage === 'DEFERRED FOR REVISION'
+  ) {
+    return 'Deferred';
+  }
   if (isActionPlanActivityApproved(props.activity)) return 'Fully Approved';
   if (isActionPlanItem.value) return 'Draft';
-  if (props.activity.status === 'DEFERRED' || props.activity.status === 'DEFERRED FOR REVISION') return 'Deferred';
   if (props.activity.approvalStatus) return props.activity.approvalStatus;
   if (props.activity.status === 'Pending') return 'Pending Review';
   return 'Draft';
@@ -660,7 +667,7 @@ const canOrgResubmit = computed(() => {
 
             <!-- Defer Action (Mandatory remarks) -->
             <button
-              v-if="permission.canDefer && displayApprovalStatus !== 'Rejected' && displayApprovalStatus !== 'Fully Approved'"
+              v-if="permission.canDefer && displayApprovalStatus !== 'Deferred' && displayApprovalStatus !== 'Rejected' && displayApprovalStatus !== 'Fully Approved'"
               type="button"
               @click="handleOpenDefer"
               class="px-3.5 py-2 text-xs font-bold text-amber-800 bg-amber-100 hover:bg-amber-200 border border-amber-300 rounded-xl transition shadow-2xs cursor-pointer flex items-center gap-1.5"
@@ -671,7 +678,7 @@ const canOrgResubmit = computed(() => {
 
             <!-- Reject Action (Authorized Institutional Reviewers) -->
             <button
-              v-if="permission.canReject && displayApprovalStatus !== 'Rejected' && displayApprovalStatus !== 'Fully Approved'"
+              v-if="permission.canReject && displayApprovalStatus !== 'Deferred' && displayApprovalStatus !== 'Rejected' && displayApprovalStatus !== 'Fully Approved'"
               type="button"
               @click="handleOpenReject"
               class="px-3.5 py-2 text-xs font-bold text-rose-800 bg-rose-100 hover:bg-rose-200 border border-rose-300 rounded-xl transition shadow-2xs cursor-pointer flex items-center gap-1.5"
@@ -682,7 +689,7 @@ const canOrgResubmit = computed(() => {
 
             <!-- Approve Action (Current Stage) -->
             <button
-              v-if="permission.canApprove && displayApprovalStatus !== 'Rejected' && displayApprovalStatus !== 'Fully Approved'"
+              v-if="permission.canApprove && displayApprovalStatus !== 'Deferred' && displayApprovalStatus !== 'Rejected' && displayApprovalStatus !== 'Fully Approved'"
               type="button"
               @click="handleApproveClick"
               class="px-4 py-2 text-xs font-bold text-white bg-blue-700 hover:bg-blue-800 rounded-xl transition shadow-sm cursor-pointer flex items-center gap-1.5"
