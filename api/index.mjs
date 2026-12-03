@@ -251,15 +251,20 @@ function detectAccountParentOrgAndRole(acc, options) {
       const roleLower = (acc.role || "").toLowerCase();
       const cleanDisplayRole = (acc.displayRole || "").trim();
       const displayLower = cleanDisplayRole.toLowerCase();
-      const isGenericSystemDisplay = !cleanDisplayRole || displayLower.startsWith("role_") || displayLower === "student organization officer" || displayLower === "organization officer" || displayLower === "student organization";
+      const isGenericSystemDisplay = !cleanDisplayRole || displayLower.startsWith("role_") || displayLower === "student organization officer" || displayLower === "organization officer" || displayLower === "student organization" || displayLower === "college dean" || displayLower === "dean / college reviewer";
       const matched = conf.roles.find((r) => r.toLowerCase() === (cleanDisplayRole || acc.role || "").toLowerCase());
+      const resolvedDeanCollege = parentOrg === "College Dean" ? acc.collegeId || (acc.orgId && !["COLLEGE", "ADMIN", "ALL"].includes(acc.orgId.toUpperCase()) ? acc.orgId : "") : "";
       if (matched) {
         selectedRole = matched;
+      } else if (parentOrg === "College Dean" && isGenericSystemDisplay && resolvedDeanCollege) {
+        const deanPos = `${canonicalOrgId(resolvedDeanCollege) || resolvedDeanCollege.toUpperCase()} Dean`;
+        selectedRole = conf.roles.includes(deanPos) ? deanPos : "Others";
+        if (selectedRole === "Others") customRole = deanPos;
       } else if (!isGenericSystemDisplay) {
         selectedRole = "Others";
         customRole = cleanDisplayRole;
-      } else if (parentOrg === "College Dean" && acc.collegeId) {
-        const deanPos = `${acc.collegeId} Dean`;
+      } else if (parentOrg === "College Dean" && resolvedDeanCollege) {
+        const deanPos = `${canonicalOrgId(resolvedDeanCollege) || resolvedDeanCollege.toUpperCase()} Dean`;
         selectedRole = conf.roles.includes(deanPos) ? deanPos : "Others";
       } else if (roleLower.includes("president") && conf.roles.includes("President")) {
         selectedRole = "President";
@@ -382,6 +387,9 @@ var init_organizationUtils = __esm({
         orgName: "College Academic Deans",
         roles: [
           "CBIT Dean",
+          "CELS Dean",
+          "CESS Dean",
+          "CFMS Dean",
           "Others"
         ],
         defaultSystemRole: "ROLE_DEAN",
@@ -2203,6 +2211,9 @@ function mapDbRowToPublicUser(row, activeRoleOverride) {
     else if (combinedHint.includes("CELS") || combinedHint.includes("ELSSA")) inferredCollegeId = "CELS";
     else if (combinedHint.includes("CFMS") || combinedHint.includes("CMFS") || combinedHint.includes("FIMSSO")) inferredCollegeId = "CFMS";
     else if (combinedHint.includes("CESS")) inferredCollegeId = "CESS";
+    else if (effectiveRole === "ROLE_DEAN" && resolvedOrgId && !["COLLEGE", "ADMIN", "ALL", "OSD", "OVCSAS", "SSC"].includes(resolvedOrgId.trim().toUpperCase())) {
+      inferredCollegeId = resolvedOrgId.trim().toUpperCase();
+    }
   }
   return toPublicUser({
     id: row.id || `usr-${row.user_id}`,

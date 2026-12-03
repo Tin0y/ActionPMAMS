@@ -55,6 +55,9 @@ export const ORGANIZATION_OPTIONS: OrgOptionConfig[] = [
     orgName: 'College Academic Deans',
     roles: [
       'CBIT Dean',
+      'CELS Dean',
+      'CESS Dean',
+      'CFMS Dean',
       'Others'
     ],
     defaultSystemRole: 'ROLE_DEAN',
@@ -203,7 +206,36 @@ export function buildOrganizationOptions(dbOrganizations?: StudentOrganization[]
     }
   }
 
-  return [...offices, ...dynamicStudentOrgs];
+  // Dynamically populate College Dean role options from all college-type organizations
+  // (always retaining the 4 standard MSUN colleges plus any newly added college orgs).
+  const collegeCodes: string[] = [];
+  const seenCollegeCodes = new Set<string>();
+  const addCollegeCode = (code?: string | null) => {
+    const clean = (code || '').trim().toUpperCase();
+    if (!clean || ['COLLEGE', 'ADMIN', 'ALL', 'OSD', 'OVCSAS', 'SSC'].includes(clean)) return;
+    if (seenCollegeCodes.has(clean)) return;
+    seenCollegeCodes.add(clean);
+    collegeCodes.push(clean);
+  };
+
+  for (const orgOpt of dynamicStudentOrgs) {
+    if (orgOpt.organizationType === 'COLLEGE') {
+      addCollegeCode(canonicalOrgId(orgOpt.orgId || orgOpt.value));
+    }
+  }
+  for (const known of ['CBIT', 'CELS', 'CESS', 'CFMS']) {
+    addCollegeCode(known);
+  }
+
+  const dynamicOffices = offices.map((office) => {
+    if (office.value !== 'College Dean') return office;
+    return {
+      ...office,
+      roles: [...collegeCodes.map((code) => `${code} Dean`), 'Others']
+    };
+  });
+
+  return [...dynamicOffices, ...dynamicStudentOrgs];
 }
 
 function findMatchingOrgConfig(
@@ -283,18 +315,47 @@ export function resolveAccountSystemDetails(
     }
   } else if (parentOrgVal === 'College Dean') {
     systemRole = 'ROLE_DEAN';
-    if (selectedRoleVal === 'CBIT Dean') {
+    const effectiveDeanLabel = (displayRole || selectedRoleVal || '').trim();
+    const upperLabel = effectiveDeanLabel.toUpperCase();
+    const strippedCollegeHint = effectiveDeanLabel
+      .replace(/\b(college\s+dean|academic\s+dean|dean)\b/gi, '')
+      .replace(/^[\s\-–—:]+|[\s\-–—:]+$/g, '')
+      .trim();
+
+    // 1. Match against any live college-type organization option (supports CBIT, CELS, CESS, CFMS & future colleges)
+    const matchedCollegeOpt = strippedCollegeHint
+      ? effectiveOptions.find(
+          (o) =>
+            o.category === 'student_org' &&
+            o.organizationType === 'COLLEGE' &&
+            (o.orgId.toUpperCase() === strippedCollegeHint.toUpperCase() ||
+              o.value.toUpperCase() === strippedCollegeHint.toUpperCase() ||
+              canonicalOrgId(o.orgId) === canonicalOrgId(strippedCollegeHint) ||
+              o.orgName.toLowerCase().includes(strippedCollegeHint.toLowerCase()))
+        )
+      : undefined;
+
+    if (matchedCollegeOpt) {
+      const canonical = canonicalOrgId(matchedCollegeOpt.orgId) || matchedCollegeOpt.orgId.toUpperCase();
+      collegeId = canonical;
+      orgId = canonical;
+    } else if (upperLabel.includes('CBIT')) {
       collegeId = 'CBIT';
       orgId = 'CBIT';
-    } else if (selectedRoleVal === 'CELS Dean') {
+    } else if (upperLabel.includes('CELS') || upperLabel.includes('ELSSA')) {
       collegeId = 'CELS';
       orgId = 'CELS';
-    } else if (selectedRoleVal === 'CESS Dean') {
+    } else if (upperLabel.includes('CESS')) {
       collegeId = 'CESS';
       orgId = 'CESS';
-    } else if (selectedRoleVal === 'CFMS Dean') {
+    } else if (upperLabel.includes('CFMS') || upperLabel.includes('CMFS') || upperLabel.includes('FIMSSO')) {
       collegeId = 'CFMS';
       orgId = 'CFMS';
+    } else if (strippedCollegeHint && /^[A-Za-z0-9_-]{2,16}$/.test(strippedCollegeHint)) {
+      // Custom "<COLLEGE_CODE> Dean" typed via Others for a newly added college
+      const customCode = strippedCollegeHint.toUpperCase();
+      collegeId = customCode;
+      orgId = customCode;
     }
   } else if (parentOrgVal === 'OSD') {
     systemRole = 'ROLE_OSD';
@@ -440,16 +501,26 @@ export function detectAccountParentOrgAndRole(
         displayLower.startsWith('role_') ||
         displayLower === 'student organization officer' ||
         displayLower === 'organization officer' ||
-        displayLower === 'student organization';
+        displayLower === 'student organization' ||
+        displayLower === 'college dean' ||
+        displayLower === 'dean / college reviewer';
 
       const matched = conf.roles.find(r => r.toLowerCase() === (cleanDisplayRole || acc.role || '').toLowerCase());
+      const resolvedDeanCollege =
+        parentOrg === 'College Dean'
+          ? (acc.collegeId || (acc.orgId && !['COLLEGE', 'ADMIN', 'ALL'].includes(acc.orgId.toUpperCase()) ? acc.orgId : ''))
+          : '';
       if (matched) {
         selectedRole = matched;
+      } else if (parentOrg === 'College Dean' && isGenericSystemDisplay && resolvedDeanCollege) {
+        const deanPos = `${canonicalOrgId(resolvedDeanCollege) || resolvedDeanCollege.toUpperCase()} Dean`;
+        selectedRole = conf.roles.includes(deanPos) ? deanPos : 'Others';
+        if (selectedRole === 'Others') customRole = deanPos;
       } else if (!isGenericSystemDisplay) {
         selectedRole = 'Others';
         customRole = cleanDisplayRole;
-      } else if (parentOrg === 'College Dean' && acc.collegeId) {
-        const deanPos = `${acc.collegeId} Dean`;
+      } else if (parentOrg === 'College Dean' && resolvedDeanCollege) {
+        const deanPos = `${canonicalOrgId(resolvedDeanCollege) || resolvedDeanCollege.toUpperCase()} Dean`;
         selectedRole = conf.roles.includes(deanPos) ? deanPos : 'Others';
       } else if (roleLower.includes('president') && conf.roles.includes('President')) {
         selectedRole = 'President';

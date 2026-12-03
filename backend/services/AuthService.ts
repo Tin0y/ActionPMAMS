@@ -244,6 +244,13 @@ function mapDbRowToPublicUser(row: DbAuthUserRow, activeRoleOverride?: string): 
     else if (combinedHint.includes('CELS') || combinedHint.includes('ELSSA')) inferredCollegeId = 'CELS';
     else if (combinedHint.includes('CFMS') || combinedHint.includes('CMFS') || combinedHint.includes('FIMSSO')) inferredCollegeId = 'CFMS';
     else if (combinedHint.includes('CESS')) inferredCollegeId = 'CESS';
+    else if (
+      effectiveRole === 'ROLE_DEAN' &&
+      resolvedOrgId &&
+      !['COLLEGE', 'ADMIN', 'ALL', 'OSD', 'OVCSAS', 'SSC'].includes(resolvedOrgId.trim().toUpperCase())
+    ) {
+      inferredCollegeId = resolvedOrgId.trim().toUpperCase();
+    }
   }
 
   return toPublicUser({
