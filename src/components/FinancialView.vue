@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue';
-import type { Activity, StudentOrganization } from '../types';
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
+import type { Activity, StudentOrganization, UserAccount } from '../types';
 import { 
   Coins, 
   TrendingUp, 
@@ -37,6 +37,7 @@ import { isDeferredActivity } from '../utils/workflowTransitions';
 const props = defineProps<{
   activities?: Activity[];
   organizations?: StudentOrganization[];
+  currentUser?: UserAccount | null;
 }>();
 
 const liveOrganizations = ref<StudentOrganization[]>([]);
@@ -76,11 +77,58 @@ const emit = defineEmits<{
   (e: 'selectActivity', activity: Activity): void;
 }>();
 
-// Active selected organization ('ALL' or specific OrgId e.g. 'SSC')
-const selectedOrgId = ref<string>('SSC');
+// Resolve the signed-in user's affiliated student organization code (e.g. 'CESS', 'CBIT', 'SSC')
+const userAffiliatedOrgCode = computed<string | null>(() => {
+  const user = props.currentUser;
+  if (!user) return null;
+  const nonOrgScopes = new Set(['ALL', 'ADMIN', 'COLLEGE', 'OSD', 'OVCSAS', 'OC']);
+  const candidates = [user.orgId, user.collegeId, user.actualOrg, user.parentOrg]
+    .map(v => (v || '').trim())
+    .filter(v => v && !nonOrgScopes.has(v.toUpperCase()));
+
+  for (const candidate of candidates) {
+    const matched = effectiveOrganizations.value.find(
+      org =>
+        isOrgMatch(org.acronym || org.id, candidate) ||
+        isSameOrg(org.acronym || org.id, candidate) ||
+        isSameOrg(org.id, candidate)
+    );
+    if (matched) {
+      return matched.acronym || matched.id;
+    }
+  }
+  return candidates[0] || null;
+});
+
+// Active selected organization ('ALL' or specific OrgId — defaults to user's own organization first)
+const selectedOrgId = ref<string>(userAffiliatedOrgCode.value || 'ALL');
+const hasManuallySelectedOrg = ref<boolean>(false);
 const searchQuery = ref<string>('');
 const statusFilter = ref<string>('all');
 const expandedActivityId = ref<string | null>(null);
+
+watch(
+  () => [props.currentUser?.id, props.currentUser?.orgId, props.currentUser?.collegeId],
+  () => {
+    hasManuallySelectedOrg.value = false;
+    selectedOrgId.value = userAffiliatedOrgCode.value || 'ALL';
+  }
+);
+
+watch(
+  userAffiliatedOrgCode,
+  (code) => {
+    if (!hasManuallySelectedOrg.value) {
+      selectedOrgId.value = code || 'ALL';
+    }
+  },
+  { immediate: true }
+);
+
+const selectOrganization = (orgId: string) => {
+  hasManuallySelectedOrg.value = true;
+  selectedOrgId.value = orgId;
+};
 
 const activeFiscalYearName = computed<string>(() => {
   try {
@@ -112,8 +160,9 @@ const allActivities = computed<Activity[]>(() => {
 });
 
 // Organization financial allocations computed dynamically from real activity records
+// Places the signed-in user's affiliated organization first so it is immediately visible
 const financialAllocations = computed(() => {
-  return effectiveOrganizations.value.map(org => {
+  const mapped = effectiveOrganizations.value.map(org => {
     const orgCode = org.acronym || org.id;
     const orgActs = allActivities.value.filter(a => isOrgMatch(a.orgId, orgCode) || isSameOrg(a.orgId, orgCode));
     const allocated = orgActs.reduce((sum, a) => sum + (a.allocatedBudget ?? a.designForm?.proposedBudget ?? a.budget ?? 0), 0);
@@ -141,6 +190,15 @@ const financialAllocations = computed(() => {
       status
     };
   });
+
+  const userOrg = userAffiliatedOrgCode.value;
+  if (!userOrg) return mapped;
+
+  const ownIdx = mapped.findIndex(item => isOrgMatch(item.orgId, userOrg) || isSameOrg(item.orgId, userOrg));
+  if (ownIdx <= 0) return mapped;
+
+  const [own] = mapped.splice(ownIdx, 1);
+  return [own, ...mapped];
 });
 
 // Currently selected organization info object
@@ -376,7 +434,7 @@ const toggleActivityExpand = (id: string) => {
         >
           <!-- 'ALL' Organizations Card -->
           <div
-            @click="selectedOrgId = 'ALL'"
+            @click="selectOrganization('ALL')"
             class="snap-start shrink-0 w-64 p-3.5 rounded-2xl border transition-all cursor-pointer flex flex-col justify-between"
             :class="selectedOrgId === 'ALL'
               ? 'bg-blue-900 text-white border-blue-900 shadow-md ring-2 ring-blue-300 scale-[1.02]'
@@ -408,7 +466,7 @@ const toggleActivityExpand = (id: string) => {
           <div
             v-for="alloc in financialAllocations"
             :key="alloc.orgId"
-            @click="selectedOrgId = alloc.orgId"
+            @click="selectOrganization(alloc.orgId)"
             class="snap-start shrink-0 w-72 p-4 rounded-2xl border transition-all cursor-pointer flex flex-col justify-between"
             :class="selectedOrgId === alloc.orgId
               ? 'bg-white text-slate-900 border-blue-600 shadow-lg ring-2 ring-blue-600 scale-[1.02]'

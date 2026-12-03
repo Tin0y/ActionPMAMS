@@ -2052,6 +2052,7 @@ const handleOpenLandingRequested = () => {
             v-else-if="currentTab === 'financial'"
             :activities="activities"
             :organizations="organizations"
+            :current-user="currentUser"
             @select-activity="handleOpenActivityModal"
             @show-toast="(title, msg, type) => addToast(title, msg, type)"
           />
@@ -2100,6 +2101,7 @@ const handleOpenLandingRequested = () => {
             v-else-if="currentApprovalTab === 'financial'"
             :activities="activities"
             :organizations="organizations"
+            :current-user="currentUser"
             @select-activity="handleOpenActivityModal"
             @show-toast="(title, msg, type) => addToast(title, msg, type)"
           />
