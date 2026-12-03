@@ -125,7 +125,7 @@ const navItems = computed(() => [
     </div>
 
     <!-- Main Navigation List -->
-    <div class="w-full p-2 sm:p-2.5 space-y-1.5 flex-1 overflow-y-auto overflow-x-hidden pt-3 touch-scroll">
+    <div class="w-full p-2 sm:p-2.5 space-y-1.5 flex-1 overflow-y-auto overflow-x-hidden pt-3 touch-scroll scrollbar-none">
       <button
         v-for="item in navItems"
         :key="item.id"

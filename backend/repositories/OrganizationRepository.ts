@@ -75,6 +75,7 @@ export class OrganizationRepository {
             memberCount,
             attachmentCount,
             color: row.color || existing.color || 'blue',
+            logo: row.logo ?? existing.logo ?? '',
             description: row.description || existing.description,
             president: row.president || existing.president || 'Student President',
             facultyAdviser: row.facultyAdviser || existing.facultyAdviser || 'Faculty Adviser',
@@ -129,7 +130,7 @@ export class OrganizationRepository {
 
     const sql = `
       INSERT INTO apmams.organizations (
-        organization_name, acronym, org_code, description, president, email, registered_number, sub_orgs,
+        organization_name, acronym, org_code, description, president, email, registered_number, logo_url, sub_orgs,
         nature, status, date_of_application, member_count, attachment_count, color, faculty_adviser, office_location,
         objectives, members_list, attachments
       ) VALUES (
@@ -140,6 +141,7 @@ export class OrganizationRepository {
         ${sqlEscape(normalized.president || '')},
         ${sqlEscape((normalized as any).email || `${(normalized.id || 'org').toLowerCase()}@msun.edu.ph`)},
         ${sqlEscape(normalized.registeredNumber || '')},
+        ${sqlEscape(normalized.logo || '')},
         ${sqlEscape((normalized as any).subOrgs || [])},
         ${sqlEscape(normalized.nature || 'Academic & Student Governance')},
         ${sqlEscape(normalized.status || 'Active')},
@@ -159,6 +161,7 @@ export class OrganizationRepository {
         president = EXCLUDED.president,
         email = EXCLUDED.email,
         registered_number = EXCLUDED.registered_number,
+        logo_url = EXCLUDED.logo_url,
         sub_orgs = EXCLUDED.sub_orgs,
         nature = EXCLUDED.nature,
         status = EXCLUDED.status,

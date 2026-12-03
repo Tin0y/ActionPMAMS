@@ -2001,7 +2001,7 @@ const handleOpenLandingRequested = () => {
       />
 
       <!-- Dynamic Content Workspace -->
-      <main class="flex-1 min-w-0 max-w-full h-full overflow-y-auto overflow-x-hidden p-3 sm:p-6 lg:p-8 pb-12 sm:pb-16 bg-[#F1F4FA] touch-scroll">
+      <main class="flex-1 min-w-0 max-w-full h-full overflow-y-auto overflow-x-hidden p-3 sm:p-6 lg:p-8 pb-12 sm:pb-16 bg-[#F1F4FA] touch-scroll scrollbar-none">
         <template v-if="currentModule === 'activity_management'">
           <DashboardView
             v-if="currentTab === 'dashboard'"

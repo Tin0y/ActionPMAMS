@@ -30,7 +30,9 @@ import {
   UserPlus,
   Eye,
   Loader2,
-  ExternalLink
+  ExternalLink,
+  Upload,
+  Image as ImageIcon
 } from 'lucide-vue-next';
 import { ORGANIZATIONS, INITIAL_ORGANIZATIONS, ORG_COLORS, getOrgTheme, INITIAL_USER_ACCOUNTS } from '../data/initialData';
 import OrgBadge from './OrgBadge.vue';
@@ -764,11 +766,117 @@ const isCreateModalOpen = ref(false);
 const isCreatingOrg = ref(false);
 const creatingOrgName = ref('');
 const createFileInputRef = ref<HTMLInputElement | null>(null);
+const createLogoInputRef = ref<HTMLInputElement | null>(null);
+const manageLogoInputRef = ref<HTMLInputElement | null>(null);
 const createOrgErrors = ref<Record<string, string>>({});
+
+const isOrgLogoUrl = (logo?: string | null): boolean => {
+  if (!logo || typeof logo !== 'string') return false;
+  const trimmed = logo.trim();
+  return (
+    trimmed.startsWith('data:image/') ||
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('/')
+  );
+};
+
+const getAcronymTextClass = (acronym?: string | null, compact = false): string => {
+  const len = (acronym || '').trim().length;
+  if (compact) {
+    if (len > 6) return 'text-[9px] tracking-tight';
+    if (len > 4) return 'text-[10px] tracking-tight';
+    return 'text-xs tracking-wider';
+  }
+  if (len > 6) return 'text-[10px] tracking-tight';
+  if (len > 4) return 'text-[11px] tracking-tight';
+  return 'text-xs tracking-wider';
+};
+
+const readLogoFileAsDataUrl = (file: File): Promise<string> => {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Failed to read image file.'));
+    reader.onload = () => {
+      const rawUrl = String(reader.result || '');
+      const img = new Image();
+      img.onerror = () => resolve(rawUrl);
+      img.onload = () => {
+        const maxDim = 256;
+        let w = img.naturalWidth || img.width;
+        let h = img.naturalHeight || img.height;
+        if (w > maxDim || h > maxDim) {
+          const scale = Math.min(maxDim / w, maxDim / h);
+          w = Math.max(1, Math.round(w * scale));
+          h = Math.max(1, Math.round(h * scale));
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(rawUrl);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL('image/png'));
+      };
+      img.src = rawUrl;
+    };
+    reader.readAsDataURL(file);
+  });
+};
+
+const handleManageOrgLogoUpload = async (e: Event) => {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file || !managingOrg.value) return;
+  if (!file.type.startsWith('image/')) {
+    emit('showToast', 'Invalid Logo File', 'Please upload a PNG, JPG, SVG, or WebP image.', 'warning');
+    input.value = '';
+    return;
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    emit('showToast', 'File Too Large', 'Logo image must be 5 MB or smaller.', 'warning');
+    input.value = '';
+    return;
+  }
+  try {
+    managingOrg.value.logo = await readLogoFileAsDataUrl(file);
+  } catch {
+    emit('showToast', 'Upload Failed', 'Unable to process the selected logo image.', 'warning');
+  } finally {
+    input.value = '';
+  }
+};
+
+const handleCreateOrgLogoUpload = async (e: Event) => {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  if (!file.type.startsWith('image/')) {
+    emit('showToast', 'Invalid Logo File', 'Please upload a PNG, JPG, SVG, or WebP image.', 'warning');
+    input.value = '';
+    return;
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    emit('showToast', 'File Too Large', 'Logo image must be 5 MB or smaller.', 'warning');
+    input.value = '';
+    return;
+  }
+  try {
+    createOrgForm.value.logo = await readLogoFileAsDataUrl(file);
+  } catch {
+    emit('showToast', 'Upload Failed', 'Unable to process the selected logo image.', 'warning');
+  } finally {
+    input.value = '';
+  }
+};
 
 const createOrgForm = ref<{
   name: string;
   acronym: string;
+  logo: string;
   registeredNumber: string;
   dateOfApplication: string;
   nature: string;
@@ -779,6 +887,7 @@ const createOrgForm = ref<{
 }>({
   name: '',
   acronym: '',
+  logo: '',
   registeredNumber: '',
   dateOfApplication: new Date().toISOString().split('T')[0],
   nature: 'Academic & Student Governance',
@@ -799,6 +908,7 @@ const openCreateModal = () => {
   createOrgForm.value = {
     name: '',
     acronym: '',
+    logo: '',
     registeredNumber: `MSUN-SO-2026-${seqPadded}`,
     dateOfApplication: new Date().toISOString().split('T')[0],
     nature: 'Academic & Student Governance',
@@ -942,6 +1052,7 @@ const handleSaveNewOrg = async () => {
     memberCount: validMembers.length,
     attachmentCount: createOrgForm.value.attachments.length,
     color: 'blue',
+    logo: createOrgForm.value.logo || undefined,
     description: `Recognized student body under the MSUN Office of Student Development, committed to ${createOrgForm.value.nature.toLowerCase()}.`,
     president: presidentName,
     facultyAdviser: 'Designated Faculty Adviser',
@@ -1044,15 +1155,24 @@ const handleSaveNewOrg = async () => {
           <div class="flex items-start gap-3.5 mb-3">
             <div class="relative shrink-0">
               <div
-                class="w-12 h-12 rounded-xl flex items-center justify-center font-black border shadow-2xs transition-transform duration-200 group-hover:scale-105"
-                :class="[
-                  getOrgTheme(org.id).badgeBg,
-                  getOrgTheme(org.id).badgeBorder,
-                  getOrgTheme(org.id).badgeText,
-                  (org.acronym || '').length > 4 ? 'text-[11px] tracking-tight px-1' : 'text-xs tracking-wider'
-                ]"
+                class="h-12 rounded-xl flex items-center justify-center font-black border shadow-2xs transition-transform duration-200 group-hover:scale-105 overflow-hidden"
+                :class="isOrgLogoUrl(org.logo)
+                  ? 'w-12 bg-white border-slate-200'
+                  : [
+                      'min-w-12 px-2.5 whitespace-nowrap',
+                      getOrgTheme(org.id).badgeBg,
+                      getOrgTheme(org.id).badgeBorder,
+                      getOrgTheme(org.id).badgeText,
+                      getAcronymTextClass(org.acronym || org.id)
+                    ]"
               >
-                {{ org.acronym || org.id }}
+                <img
+                  v-if="isOrgLogoUrl(org.logo)"
+                  :src="org.logo"
+                  :alt="org.name"
+                  class="w-full h-full object-contain p-1"
+                />
+                <span v-else>{{ org.acronym || org.id }}</span>
               </div>
               <span
                 class="absolute -top-1 -right-1 w-3 h-3 rounded-full border-2 border-white shadow-2xs"
@@ -1182,13 +1302,23 @@ const handleSaveNewOrg = async () => {
         <div class="px-6 py-4 border-b border-slate-800 flex items-center justify-between bg-slate-900 text-white shrink-0">
           <div class="flex items-center gap-3">
             <div 
-              class="w-10 h-10 rounded-xl flex items-center justify-center font-black text-sm shrink-0 shadow-sm border border-white/20"
-              :class="[
-                ORG_COLORS[managingOrg.id]?.badgeBg || 'bg-blue-600',
-                ORG_COLORS[managingOrg.id]?.badgeText || 'text-white'
-              ]"
+              class="h-10 rounded-xl flex items-center justify-center font-black shrink-0 shadow-sm border overflow-hidden"
+              :class="isOrgLogoUrl(managingOrg.logo)
+                ? 'w-10 bg-white border-white/30'
+                : [
+                    'min-w-10 px-2.5 whitespace-nowrap border-white/20',
+                    ORG_COLORS[managingOrg.id]?.badgeBg || 'bg-blue-600',
+                    ORG_COLORS[managingOrg.id]?.badgeText || 'text-white',
+                    getAcronymTextClass(managingOrg.acronym, true)
+                  ]"
             >
-              {{ managingOrg.acronym }}
+              <img
+                v-if="isOrgLogoUrl(managingOrg.logo)"
+                :src="managingOrg.logo"
+                :alt="managingOrg.name"
+                class="w-full h-full object-contain p-0.5"
+              />
+              <span v-else>{{ managingOrg.acronym }}</span>
             </div>
             <div>
               <div class="flex items-center gap-2">
@@ -1224,6 +1354,67 @@ const handleSaveNewOrg = async () => {
               <h4 class="text-xs font-extrabold text-slate-900 uppercase tracking-wider">
                 Organization Registration Details
               </h4>
+            </div>
+
+            <!-- Organization Logo Upload -->
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 bg-white border border-slate-200/90 rounded-xl">
+              <div class="flex items-center gap-3 min-w-0">
+                <div
+                  class="h-14 rounded-xl flex items-center justify-center font-black border shadow-2xs shrink-0 overflow-hidden"
+                  :class="isOrgLogoUrl(managingOrg.logo)
+                    ? 'w-14 bg-white border-slate-200'
+                    : [
+                        'min-w-14 px-2.5 whitespace-nowrap',
+                        getOrgTheme(managingOrg.id).badgeBg,
+                        getOrgTheme(managingOrg.id).badgeBorder,
+                        getOrgTheme(managingOrg.id).badgeText,
+                        getAcronymTextClass(managingOrg.acronym)
+                      ]"
+                >
+                  <img
+                    v-if="isOrgLogoUrl(managingOrg.logo)"
+                    :src="managingOrg.logo"
+                    :alt="managingOrg.name"
+                    class="w-full h-full object-contain p-1"
+                  />
+                  <span v-else>{{ managingOrg.acronym }}</span>
+                </div>
+                <div class="min-w-0">
+                  <p class="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                    <ImageIcon class="w-3.5 h-3.5 text-blue-700" />
+                    <span>Organization Logo</span>
+                  </p>
+                  <p class="text-[11px] text-slate-500 mt-0.5">
+                    Upload an official PNG, JPG, or WebP emblem (recommended square, max 5 MB).
+                  </p>
+                </div>
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                <input
+                  ref="manageLogoInputRef"
+                  type="file"
+                  accept="image/*"
+                  class="hidden"
+                  @change="handleManageOrgLogoUpload"
+                />
+                <button
+                  type="button"
+                  @click="manageLogoInputRef?.click()"
+                  class="btn-secondary btn-sm flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Upload class="w-3.5 h-3.5" />
+                  <span>{{ isOrgLogoUrl(managingOrg.logo) ? 'Change Logo' : 'Add Logo' }}</span>
+                </button>
+                <button
+                  v-if="isOrgLogoUrl(managingOrg.logo)"
+                  type="button"
+                  @click="managingOrg.logo = ''"
+                  class="px-2.5 py-1.5 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg transition-colors cursor-pointer"
+                  title="Remove organization logo"
+                >
+                  Remove
+                </button>
+              </div>
             </div>
 
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1716,6 +1907,58 @@ const handleSaveNewOrg = async () => {
               </p>
             </div>
 
+            <!-- Organization Logo Upload (Optional) -->
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 bg-slate-50/80 border border-slate-200/90 rounded-xl">
+              <div class="flex items-center gap-3 min-w-0">
+                <div
+                  class="h-14 rounded-xl flex items-center justify-center font-black border shadow-2xs shrink-0 overflow-hidden"
+                  :class="isOrgLogoUrl(createOrgForm.logo)
+                    ? 'w-14 bg-white border-slate-200'
+                    : 'min-w-14 px-2.5 whitespace-nowrap bg-blue-50 border-blue-200 text-blue-700 text-xs'"
+                >
+                  <img
+                    v-if="isOrgLogoUrl(createOrgForm.logo)"
+                    :src="createOrgForm.logo"
+                    alt="Organization logo preview"
+                    class="w-full h-full object-contain p-1"
+                  />
+                  <span v-else-if="createOrgForm.acronym.trim()">{{ createOrgForm.acronym.trim().toUpperCase() }}</span>
+                  <ImageIcon v-else class="w-5 h-5 text-blue-400" />
+                </div>
+                <div class="min-w-0">
+                  <p class="text-xs font-bold text-slate-900">Organization Logo (Optional)</p>
+                  <p class="text-[11px] text-slate-500 mt-0.5">
+                    Upload an official PNG, JPG, or WebP logo to display on organization cards and headers.
+                  </p>
+                </div>
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                <input
+                  ref="createLogoInputRef"
+                  type="file"
+                  accept="image/*"
+                  class="hidden"
+                  @change="handleCreateOrgLogoUpload"
+                />
+                <button
+                  type="button"
+                  @click="createLogoInputRef?.click()"
+                  class="btn-secondary btn-sm flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Upload class="w-3.5 h-3.5" />
+                  <span>{{ isOrgLogoUrl(createOrgForm.logo) ? 'Change Logo' : 'Add Logo' }}</span>
+                </button>
+                <button
+                  v-if="isOrgLogoUrl(createOrgForm.logo)"
+                  type="button"
+                  @click="createOrgForm.logo = ''"
+                  class="px-2.5 py-1.5 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg transition-colors cursor-pointer"
+                >
+                  Remove
+                </button>
+              </div>
+            </div>
+
             <div class="grid grid-cols-1 md:grid-cols-6 gap-4">
               <!-- Organization Name -->
               <div class="md:col-span-4">
@@ -2197,14 +2440,24 @@ const handleSaveNewOrg = async () => {
           <!-- Target Org Info Box -->
           <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center gap-3">
             <span 
-              class="w-11 h-11 rounded-2xl font-black text-sm flex items-center justify-center border shadow-xs shrink-0"
-              :class="[
-                getOrgTheme(deactivatingOrg.id).badgeBg,
-                getOrgTheme(deactivatingOrg.id).badgeText,
-                getOrgTheme(deactivatingOrg.id).badgeBorder
-              ]"
+              class="h-11 rounded-2xl font-black flex items-center justify-center border shadow-xs shrink-0 overflow-hidden"
+              :class="isOrgLogoUrl(deactivatingOrg.logo)
+                ? 'w-11 bg-white border-slate-200'
+                : [
+                    'min-w-11 px-2.5 whitespace-nowrap',
+                    getOrgTheme(deactivatingOrg.id).badgeBg,
+                    getOrgTheme(deactivatingOrg.id).badgeText,
+                    getOrgTheme(deactivatingOrg.id).badgeBorder,
+                    getAcronymTextClass(deactivatingOrg.acronym, true)
+                  ]"
             >
-              {{ deactivatingOrg.acronym }}
+              <img
+                v-if="isOrgLogoUrl(deactivatingOrg.logo)"
+                :src="deactivatingOrg.logo"
+                :alt="deactivatingOrg.name"
+                class="w-full h-full object-contain p-0.5"
+              />
+              <span v-else>{{ deactivatingOrg.acronym }}</span>
             </span>
             <div class="min-w-0 flex-1">
               <h4 class="text-sm font-bold text-slate-900 truncate">{{ deactivatingOrg.name }}</h4>

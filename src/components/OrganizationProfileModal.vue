@@ -213,15 +213,24 @@ const handleDownloadFile = (attachment: OrganizationAttachment) => {
           <div class="flex items-start justify-between gap-4">
             <div class="flex items-center gap-3.5">
               <div 
-                class="w-12 h-12 rounded-xl font-black flex items-center justify-center shrink-0 shadow-sm border"
-                :class="[
-                  ORG_COLORS[organization.id]?.badgeBg || 'bg-blue-50', 
-                  ORG_COLORS[organization.id]?.badgeText || 'text-blue-700',
-                  ORG_COLORS[organization.id]?.badgeBorder || 'border-blue-300',
-                  organization.acronym.length > 4 ? 'text-xs tracking-tight px-1' : 'text-sm tracking-wider'
-                ]"
+                class="h-12 rounded-xl font-black flex items-center justify-center shrink-0 shadow-sm border overflow-hidden"
+                :class="organization.logo && (organization.logo.startsWith('data:image/') || organization.logo.startsWith('http') || organization.logo.startsWith('/'))
+                  ? 'w-12 bg-white border-white/30'
+                  : [
+                      'min-w-12 px-2.5 whitespace-nowrap',
+                      ORG_COLORS[organization.id]?.badgeBg || 'bg-blue-50', 
+                      ORG_COLORS[organization.id]?.badgeText || 'text-blue-700',
+                      ORG_COLORS[organization.id]?.badgeBorder || 'border-blue-300',
+                      organization.acronym.length > 6 ? 'text-[10px] tracking-tight' : organization.acronym.length > 4 ? 'text-xs tracking-tight' : 'text-sm tracking-wider'
+                    ]"
               >
-                {{ organization.acronym }}
+                <img
+                  v-if="organization.logo && (organization.logo.startsWith('data:image/') || organization.logo.startsWith('http') || organization.logo.startsWith('/'))"
+                  :src="organization.logo"
+                  :alt="organization.name"
+                  class="w-full h-full object-contain p-1"
+                />
+                <span v-else>{{ organization.acronym }}</span>
               </div>
               <div>
                 <div class="flex items-center gap-2 mb-1 flex-wrap">

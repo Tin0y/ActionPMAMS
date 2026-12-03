@@ -901,10 +901,16 @@ const cancelDeactivateAccount = () => {
         <div class="flex items-start sm:items-center gap-3.5 min-w-0 flex-1">
           <div class="relative shrink-0">
             <div
-              class="w-12 h-12 rounded-2xl font-black text-sm flex items-center justify-center text-white shadow-xs"
-              :class="user.isActive ? 'bg-blue-600' : 'bg-slate-400'"
+              class="w-12 h-12 rounded-2xl font-black text-sm flex items-center justify-center text-white shadow-xs overflow-hidden"
+              :class="isCustomAvatarUrl(user.avatar) ? 'bg-slate-100 border border-slate-200' : (user.isActive ? 'bg-blue-600' : 'bg-slate-400')"
             >
-              {{ getInitials(user) }}
+              <img
+                v-if="isCustomAvatarUrl(user.avatar)"
+                :src="user.avatar"
+                :alt="getDisplayName(user)"
+                class="w-full h-full object-cover"
+              />
+              <span v-else>{{ getInitials(user) }}</span>
             </div>
             <span
               class="w-3.5 h-3.5 rounded-full border-2 border-white absolute -bottom-0.5 -right-0.5"
@@ -1785,10 +1791,16 @@ const cancelDeactivateAccount = () => {
           <!-- User Summary Profile Card -->
           <div class="flex items-center gap-3.5 p-3.5 bg-slate-50 border border-slate-200/80 rounded-xl">
             <div
-              class="w-12 h-12 rounded-xl font-black text-sm flex items-center justify-center text-white shadow-xs shrink-0"
-              :class="viewingAccount.isActive ? 'bg-blue-600' : 'bg-slate-400'"
+              class="w-12 h-12 rounded-xl font-black text-sm flex items-center justify-center text-white shadow-xs shrink-0 overflow-hidden"
+              :class="isCustomAvatarUrl(viewingAccount.avatar) ? 'bg-slate-100 border border-slate-200' : (viewingAccount.isActive ? 'bg-blue-600' : 'bg-slate-400')"
             >
-              {{ getInitials(viewingAccount) }}
+              <img
+                v-if="isCustomAvatarUrl(viewingAccount.avatar)"
+                :src="viewingAccount.avatar"
+                :alt="getDisplayName(viewingAccount)"
+                class="w-full h-full object-cover"
+              />
+              <span v-else>{{ getInitials(viewingAccount) }}</span>
             </div>
             <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2 flex-wrap">

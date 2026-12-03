@@ -373,6 +373,7 @@ export interface StudentOrganization {
   memberCount: number;
   attachmentCount: number;
   color: string;
+  logo?: string;
   description: string;
   president: string;
   facultyAdviser: string;

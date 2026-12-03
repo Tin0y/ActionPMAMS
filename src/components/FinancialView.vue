@@ -200,6 +200,7 @@ const financialAllocations = computed(() => {
     return {
       orgId: orgCode,
       name: org.name,
+      logo: org.logo,
       allocated,
       disbursed,
       committed,
@@ -489,14 +490,24 @@ const toggleActivityExpand = (id: string) => {
               <div class="flex items-center justify-between mb-2">
                 <div class="flex items-center gap-2.5 overflow-hidden">
                   <div
-                    class="w-7 h-7 rounded-lg flex items-center justify-center font-black text-xs shrink-0 shadow-2xs border"
-                    :class="[
-                      getOrgTheme(alloc.orgId).badgeBg,
-                      getOrgTheme(alloc.orgId).badgeText,
-                      getOrgTheme(alloc.orgId).badgeBorder
-                    ]"
+                    class="h-8 rounded-lg flex items-center justify-center font-black shrink-0 shadow-2xs border overflow-hidden"
+                    :class="alloc.logo && (alloc.logo.startsWith('data:image/') || alloc.logo.startsWith('http') || alloc.logo.startsWith('/'))
+                      ? 'w-8 bg-white border-slate-200'
+                      : [
+                          'min-w-8 px-1.5 whitespace-nowrap',
+                          alloc.orgId.length > 5 ? 'text-[9px] tracking-tight' : alloc.orgId.length > 4 ? 'text-[10px] tracking-tight' : 'text-[11px]',
+                          getOrgTheme(alloc.orgId).badgeBg,
+                          getOrgTheme(alloc.orgId).badgeText,
+                          getOrgTheme(alloc.orgId).badgeBorder
+                        ]"
                   >
-                    <span>
+                    <img
+                      v-if="alloc.logo && (alloc.logo.startsWith('data:image/') || alloc.logo.startsWith('http') || alloc.logo.startsWith('/'))"
+                      :src="alloc.logo"
+                      :alt="alloc.name"
+                      class="w-full h-full object-contain p-0.5"
+                    />
+                    <span v-else>
                       {{ alloc.orgId }}
                     </span>
                   </div>
