@@ -115,8 +115,9 @@ const dynamicVenues = getOptionLabelsByCategory('venue');
 const dynamicBudgetSources = getOptionLabelsByCategory('fund_source');
 const dynamicActivityTypes = getOptionLabelsByCategory('activity_type');
 const dynamicFiscalYears = getOptionLabelsByCategory('fiscal_year');
+const dynamicSdgs = getOptionLabelsByCategory('sdg');
 
-const ALL_SDGS = [
+const DEFAULT_SDGS = [
   'SDG 1 - No Poverty',
   'SDG 2 - Zero Hunger',
   'SDG 3 - Good Health and Well-being',
@@ -135,6 +136,8 @@ const ALL_SDGS = [
   'SDG 16 - Peace, Justice and Strong Institutions',
   'SDG 17 - Partnerships for the Goals'
 ];
+
+const ALL_SDGS = computed(() => (dynamicSdgs.value.length > 0 ? dynamicSdgs.value : DEFAULT_SDGS));
 
 const isUnitCollegeDropdownOpen = ref(false);
 

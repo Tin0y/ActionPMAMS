@@ -22,6 +22,8 @@ const emit = defineEmits<{
 
 const selectedCategory = ref<string>('fund_source');
 const parentOrgId = ref<string>('');
+const selectedRoleScopes = ref<string[]>(['college_org', 'central_org']);
+const preferManualOverride = ref<boolean>(false);
 const label = ref<string>('');
 const value = ref<string>('');
 const description = ref<string>('');
@@ -33,6 +35,16 @@ const nameInputRef = ref<HTMLInputElement | null>(null);
 
 const isEditing = computed(() => !!props.editOption);
 const isSubOrgCategory = computed(() => selectedCategory.value === 'sub_organization');
+const isOfficerRoleCategory = computed(() => selectedCategory.value === 'officer_role');
+const isSignatoryCategory = computed(() => selectedCategory.value === 'official_signatory');
+const isAutoResolvableSignatory = computed(() => Boolean(props.editOption?.metadata?.autoResolveRole));
+
+const ROLE_SCOPE_OPTIONS = [
+  { key: 'college_org', label: 'College Student Organizations' },
+  { key: 'central_org', label: 'Central / University-Wide Orgs' },
+  { key: 'osd', label: 'OSD Office' },
+  { key: 'ovcsas', label: 'OVCSAS Office' }
+];
 
 const availableParentOrgs = computed<StudentOrganization[]>(() => {
   const source = props.organizations && props.organizations.length > 0 ? props.organizations : INITIAL_ORGANIZATIONS;
@@ -51,6 +63,8 @@ const captureOptionSnapshot = () =>
   takeFormSnapshot({
     selectedCategory: selectedCategory.value,
     parentOrgId: parentOrgId.value,
+    selectedRoleScopes: selectedRoleScopes.value,
+    preferManualOverride: preferManualOverride.value,
     label: label.value,
     value: value.value,
     description: description.value,
@@ -71,6 +85,10 @@ watch(
       if (props.editOption) {
         selectedCategory.value = props.editOption.category;
         parentOrgId.value = String(props.editOption.metadata?.parentOrgId || props.editOption.metadata?.parentOrgAcronym || '');
+        selectedRoleScopes.value = Array.isArray(props.editOption.metadata?.scopes) && props.editOption.metadata.scopes.length > 0
+          ? [...props.editOption.metadata.scopes]
+          : ['college_org', 'central_org'];
+        preferManualOverride.value = Boolean(props.editOption.metadata?.preferManualOverride);
         label.value = props.editOption.label;
         value.value = props.editOption.value;
         description.value = props.editOption.description || '';
@@ -79,6 +97,8 @@ watch(
       } else {
         selectedCategory.value = props.category || 'fund_source';
         parentOrgId.value = '';
+        selectedRoleScopes.value = ['college_org', 'central_org'];
+        preferManualOverride.value = false;
         label.value = '';
         value.value = '';
         description.value = '';
@@ -96,6 +116,7 @@ watch(
 
 // Auto-sync value with label cleanly when creating or when no distinct custom value exists
 const onLabelInput = () => {
+  if (isSignatoryCategory.value && isEditing.value) return;
   if (!isEditing.value || !value.value || value.value === props.editOption?.label) {
     value.value = label.value;
   }
@@ -104,7 +125,9 @@ const onLabelInput = () => {
 const handleSave = async () => {
   const cleanLabel = label.value.trim();
   if (!cleanLabel) {
-    errorMessage.value = 'Please enter an option name.';
+    errorMessage.value = isSignatoryCategory.value
+      ? 'Please enter the official signatory name.'
+      : 'Please enter an option name.';
     nameInputRef.value?.focus();
     return;
   }
@@ -124,8 +147,26 @@ const handleSave = async () => {
       parentOrgAcronym: matchedOrg?.acronym || parentOrgId.value
     };
   }
+  if (isOfficerRoleCategory.value) {
+    if (selectedRoleScopes.value.length === 0) {
+      errorMessage.value = 'Please select at least one scope where this officer/office role should appear.';
+      return;
+    }
+    metadata = {
+      ...metadata,
+      scopes: [...selectedRoleScopes.value]
+    };
+  }
+  if (isSignatoryCategory.value) {
+    metadata = {
+      ...metadata,
+      preferManualOverride: isAutoResolvableSignatory.value ? preferManualOverride.value : true
+    };
+  }
 
-  const resolvedValue = (!isEditing.value || !value.value.trim()) ? cleanLabel : value.value.trim();
+  const resolvedValue = isSignatoryCategory.value && props.editOption?.value
+    ? props.editOption.value
+    : ((!isEditing.value || !value.value.trim()) ? cleanLabel : value.value.trim());
 
   isSubmitting.value = true;
   errorMessage.value = '';
@@ -297,8 +338,8 @@ const handleSave = async () => {
         <!-- Option Name / Label -->
         <div>
           <label class="block font-bold text-slate-800 mb-1 flex items-center justify-between">
-            <span>Option Name / Display Label <span class="text-rose-500">*</span></span>
-            <span class="text-[10px] text-slate-400 font-normal">Shown in dropdowns</span>
+            <span>{{ isSignatoryCategory ? 'Official Signatory Name' : 'Option Name / Display Label' }} <span class="text-rose-500">*</span></span>
+            <span class="text-[10px] text-slate-400 font-normal">{{ isSignatoryCategory ? 'Printed on DAD & ACRPT' : 'Shown in dropdowns' }}</span>
           </label>
           <input
             ref="nameInputRef"
@@ -306,7 +347,7 @@ const handleSave = async () => {
             required
             v-model="label"
             @input="onLabelInput"
-            :placeholder="isSubOrgCategory && !isEditing ? 'e.g. BITS, SYAHR, JPMAP, JMA (comma-separated for multiple)' : 'e.g. External Sponsorship / Science Complex'"
+            :placeholder="isSignatoryCategory ? 'e.g. ELNOR C. ROA, PhD' : (isSubOrgCategory && !isEditing ? 'e.g. BITS, SYAHR, JPMAP, JMA (comma-separated for multiple)' : 'e.g. External Sponsorship / Science Complex')"
             class="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 bg-white"
           />
           <p v-if="isSubOrgCategory && !isEditing" class="text-[10px] text-indigo-700 mt-1 font-medium">
@@ -314,15 +355,55 @@ const handleSave = async () => {
           </p>
         </div>
 
-        <!-- Optional Description -->
+        <!-- Optional Description / Position Title -->
         <div>
-          <label class="block font-bold text-slate-700 mb-1">Description / Notes <span class="text-slate-400 font-normal">(Optional)</span></label>
+          <label class="block font-bold text-slate-700 mb-1">
+            {{ isSignatoryCategory ? 'Official Title / Position' : 'Description / Notes' }}
+            <span v-if="!isSignatoryCategory" class="text-slate-400 font-normal">(Optional)</span>
+          </label>
           <input
             type="text"
             v-model="description"
-            placeholder="e.g. Approved sponsor funding, donor grants"
+            :placeholder="isSignatoryCategory ? 'e.g. Chancellor / Director, OSD' : 'e.g. Approved sponsor funding, donor grants'"
             class="w-full px-3 py-2 border border-slate-300 rounded-xl text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600 bg-white"
           />
+        </div>
+
+        <!-- Signatory Auto-Resolve Override Toggle (for OSD Director & OVCSAS) -->
+        <div v-if="isSignatoryCategory && isAutoResolvableSignatory" class="p-3 bg-amber-50/70 border border-amber-200 rounded-xl space-y-1.5">
+          <label class="inline-flex items-start gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              v-model="preferManualOverride"
+              class="w-4 h-4 mt-0.5 text-amber-600 rounded border-amber-300 focus:ring-amber-500"
+            />
+            <div>
+              <span class="text-xs font-bold text-amber-950 block">Override live account auto-resolve</span>
+              <span class="text-[11px] text-amber-800 leading-snug block">
+                When unchecked, this signatory auto-fills from the active account in the system (falling back to the name above if none exists). Check to always force the name above.
+              </span>
+            </div>
+          </label>
+        </div>
+
+        <!-- Officer Role Scopes (for officer_role category) -->
+        <div v-if="isOfficerRoleCategory" class="p-3 bg-sky-50/70 border border-sky-200 rounded-xl space-y-2">
+          <span class="block text-xs font-bold text-sky-950">Applies To Organizations / Offices:</span>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+            <label
+              v-for="sc in ROLE_SCOPE_OPTIONS"
+              :key="sc.key"
+              class="inline-flex items-center gap-2 cursor-pointer text-[11px] font-semibold text-slate-700"
+            >
+              <input
+                type="checkbox"
+                :value="sc.key"
+                v-model="selectedRoleScopes"
+                class="w-3.5 h-3.5 text-blue-600 rounded border-slate-300 focus:ring-blue-600"
+              />
+              <span>{{ sc.label }}</span>
+            </label>
+          </div>
         </div>
 
         <!-- Status & Order Row -->

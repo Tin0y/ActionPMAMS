@@ -248,6 +248,48 @@ templateController.post('/:id/publish', requireAdmin, async (req: AuthenticatedR
   }
 });
 
+// POST set default system template - Admin only
+templateController.post('/:id/set-default', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
+  if (rejectImpersonationAttempt(req, res)) return;
+
+  try {
+    const updated = await templateRepository.setDefault(req.params.id);
+    if (!updated) {
+      return res.status(404).json({
+        timestamp: new Date().toISOString(),
+        status: 404,
+        success: false,
+        message: `Template with ID "${req.params.id}" not found`
+      });
+    }
+
+    recordAuditLog({
+      actor: req.authUser,
+      action: 'TEMPLATE_SET_DEFAULT',
+      entityType: 'template',
+      entityId: updated.id,
+      details: { name: updated.name, version: updated.version },
+      ipAddress: req.ip
+    });
+
+    return res.status(200).json({
+      timestamp: new Date().toISOString(),
+      status: 200,
+      success: true,
+      message: `Template "${updated.name}" is now the active default system template`,
+      data: updated,
+      templates: templateRepository.findAll()
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      timestamp: new Date().toISOString(),
+      status: 500,
+      success: false,
+      message: err.message || 'Failed to set default template'
+    });
+  }
+});
+
 // DELETE template - Admin only
 templateController.delete('/:id', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
   if (rejectImpersonationAttempt(req, res)) return;

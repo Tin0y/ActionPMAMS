@@ -181,6 +181,8 @@ export const INITIAL_ORGANIZATIONS: StudentOrganization[] = [
     id: 'SSC',
     name: 'Supreme Student Council',
     acronym: 'SSC',
+    type: 'CENTRAL',
+    organizationType: 'CENTRAL',
     nature: 'Apex Student Government & Institutional Representation',
     status: 'Active',
     registeredNumber: 'MSUN-SO-2026-001',
@@ -210,6 +212,8 @@ export const INITIAL_ORGANIZATIONS: StudentOrganization[] = [
     id: 'CBIT',
     name: 'College of Business and Information Technology Student Executive Council',
     acronym: 'CBIT SEC',
+    type: 'COLLEGE',
+    organizationType: 'COLLEGE',
     nature: 'Academic & Information Technology Student Council',
     status: 'Active',
     registeredNumber: 'MSUN-SO-2026-002',
@@ -238,6 +242,8 @@ export const INITIAL_ORGANIZATIONS: StudentOrganization[] = [
     id: 'CESS',
     name: 'College of Education and Social Sciences Student Organization',
     acronym: 'CESS SO',
+    type: 'COLLEGE',
+    organizationType: 'COLLEGE',
     nature: 'Academic & Professional Education and Social Sciences Council',
     status: 'Active',
     registeredNumber: 'MSUN-SO-2026-003',
@@ -265,6 +271,8 @@ export const INITIAL_ORGANIZATIONS: StudentOrganization[] = [
     id: 'CELS',
     name: 'Environment and Life Sciences Student Alliance',
     acronym: 'ELSSA',
+    type: 'COLLEGE',
+    organizationType: 'COLLEGE',
     nature: 'Environmental, Biological & Life Sciences Academic Council',
     status: 'Active',
     registeredNumber: 'MSUN-SO-2026-004',
@@ -292,6 +300,8 @@ export const INITIAL_ORGANIZATIONS: StudentOrganization[] = [
     id: 'CMFS',
     name: 'Fisheries and Marine Science Student Organization',
     acronym: 'FIMSSO',
+    type: 'COLLEGE',
+    organizationType: 'COLLEGE',
     nature: 'Marine Research, Aquaculture & Fisheries Sciences',
     status: 'Active',
     registeredNumber: 'MSUN-SO-2026-005',
@@ -319,6 +329,8 @@ export const INITIAL_ORGANIZATIONS: StudentOrganization[] = [
     id: 'KAABAG',
     name: 'KAABAG Student Peer Facilitators',
     acronym: 'KAABAG',
+    type: 'CENTRAL',
+    organizationType: 'CENTRAL',
     nature: 'Mental Health, Peer Counseling & Community Welfare Alliance',
     status: 'Active',
     registeredNumber: 'MSUN-SO-2026-006',
@@ -346,6 +358,8 @@ export const INITIAL_ORGANIZATIONS: StudentOrganization[] = [
     id: 'SenSo',
     name: 'Senior Student Society',
     acronym: 'SENSSO',
+    type: 'CENTRAL',
+    organizationType: 'CENTRAL',
     nature: 'Senior Student Council & Graduating Class Guild',
     status: 'Active',
     registeredNumber: 'MSUN-SO-2026-008',
@@ -405,14 +419,27 @@ export const NON_COLLEGE_ORGS: string[] = ['SSC', 'KAABAG', 'SENSSO', 'SenSo'];
 
 export function isCollegeOrg(orgId?: string): boolean {
   if (!orgId) return false;
-  const upper = orgId.toUpperCase();
-  if (NON_COLLEGE_ORGS.includes(upper)) return false;
+  const upper = orgId.trim().toUpperCase();
+  if (!upper) return false;
+
+  // 1. Check live DB-backed organizations first for explicit College vs Central classification
+  const matchedOrg = ORGANIZATIONS.find(o => {
+    const oId = (o.id || '').trim().toUpperCase();
+    const oAcr = (o.acronym || '').trim().toUpperCase();
+    return oId === upper || oAcr === upper;
+  });
+  const explicitType = String(matchedOrg?.type || matchedOrg?.organizationType || '').trim().toUpperCase();
+  if (explicitType === 'CENTRAL') return false;
+  if (explicitType === 'COLLEGE') return true;
+
+  // 2. Fallback for legacy acronyms
+  if (NON_COLLEGE_ORGS.map(n => n.toUpperCase()).includes(upper)) return false;
   return [
     'CBIT', 'CBIT SEC',
     'CELS', 'ELSSA',
     'CFMS', 'CMFS', 'FIMSSO',
     'CESS', 'CESS SO'
-  ].includes(upper) || upper.startsWith('C');
+  ].includes(upper);
 }
 
 /**
@@ -1693,5 +1720,71 @@ export const INITIAL_DROPDOWN_OPTIONS: SystemDropdownOption[] = [
   { id: 'opt_rat_1', category: 'rating', label: '4 - Outstanding (Fully Achieved)', value: '4 - Outstanding (Fully Achieved)', order: 1, isActive: true, isSystemProtected: false },
   { id: 'opt_rat_2', category: 'rating', label: '3 - Largely Achieved', value: '3 - Largely Achieved', order: 2, isActive: true, isSystemProtected: false },
   { id: 'opt_rat_3', category: 'rating', label: '2 - Partially Achieved', value: '2 - Partially Achieved', order: 3, isActive: true, isSystemProtected: false },
-  { id: 'opt_rat_4', category: 'rating', label: '1 - Not Achieved', value: '1 - Not Achieved', order: 4, isActive: true, isSystemProtected: false }
+  { id: 'opt_rat_4', category: 'rating', label: '1 - Not Achieved', value: '1 - Not Achieved', order: 4, isActive: true, isSystemProtected: false },
+
+  // Official Document Signatories (Auto-resolved from live accounts where available, editable in Options Manager)
+  { id: 'opt_sig_osd', category: 'official_signatory', label: 'SYLVIA C. LABIAL, RPM', value: 'OSD_DIRECTOR', description: 'Director, OSD', order: 1, isActive: true, isSystemProtected: true, metadata: { slot: 'OSD_DIRECTOR', slotLabel: 'OSD Director', autoResolveRole: 'ROLE_OSD' } },
+  { id: 'opt_sig_ovcsas', category: 'official_signatory', label: 'ARLEEN B. UY, MPA', value: 'OVCSAS', description: 'Vice Chancellor for Student Affairs and Services', order: 2, isActive: true, isSystemProtected: true, metadata: { slot: 'OVCSAS', slotLabel: 'OVCSAS', autoResolveRole: 'ROLE_OVCSAS' } },
+  { id: 'opt_sig_vcaf', category: 'official_signatory', label: 'RHODA D. PERPETUA, CPA', value: 'VCAF', description: 'Vice Chancellor for Administration and Finance', order: 3, isActive: true, isSystemProtected: true, metadata: { slot: 'VCAF', slotLabel: 'VCAF (Funds Clearance)' } },
+  { id: 'opt_sig_chancellor', category: 'official_signatory', label: 'ELNOR C. ROA, PhD', value: 'CHANCELLOR', description: 'Chancellor', order: 4, isActive: true, isSystemProtected: true, metadata: { slot: 'CHANCELLOR', slotLabel: 'University Chancellor' } },
+  { id: 'opt_sig_me_dad', category: 'official_signatory', label: 'RAFAEL J. VICENTE', value: 'ME_DAD', description: 'Monitoring and Evaluation Personnel', order: 5, isActive: true, isSystemProtected: true, metadata: { slot: 'ME_DAD', slotLabel: 'M&E Personnel (DAD)' } },
+  { id: 'opt_sig_me_acrpt', category: 'official_signatory', label: 'Claire Joy Mariquit', value: 'ME_ACRPT', description: 'Monitoring and Evaluation Personnel', order: 6, isActive: true, isSystemProtected: true, metadata: { slot: 'ME_ACRPT', slotLabel: 'M&E Personnel (ACRPT)' } },
+
+  // Organization Accreditation Requirements Checklist
+  { id: 'opt_acc_1', category: 'accreditation_requirement', label: "Amendments to the constitution and by-laws (CBL) - if there's any", value: "Amendments to the constitution and by-laws (CBL) - if there's any", order: 1, isActive: true, isSystemProtected: false },
+  { id: 'opt_acc_2', category: 'accreditation_requirement', label: "Revision of vision-mission statement (if there's any)", value: "Revision of vision-mission statement (if there's any)", order: 2, isActive: true, isSystemProtected: false },
+  { id: 'opt_acc_3', category: 'accreditation_requirement', label: 'List of current members', value: 'List of current members', order: 3, isActive: true, isSystemProtected: false },
+  { id: 'opt_acc_4', category: 'accreditation_requirement', label: 'Plan of activities & projects with budgetary requirement for the current school year', value: 'Plan of activities & projects with budgetary requirement for the current school year', order: 4, isActive: true, isSystemProtected: false },
+  { id: 'opt_acc_5', category: 'accreditation_requirement', label: 'Financial statement of previous semester and photocopy of bankbook', value: 'Financial statement of previous semester and photocopy of bankbook', order: 5, isActive: true, isSystemProtected: false },
+  { id: 'opt_acc_6', category: 'accreditation_requirement', label: 'Accomplishment report of the previous school year', value: 'Accomplishment report of the previous school year', order: 6, isActive: true, isSystemProtected: false },
+
+  // Preset Deferral / Review Remarks
+  { id: 'opt_def_1', category: 'defer_reason', label: 'Deferred for revision of the proposed budget and supporting itemized quotations.', value: 'Deferred for revision of the proposed budget and supporting itemized quotations.', order: 1, isActive: true, isSystemProtected: false },
+  { id: 'opt_def_2', category: 'defer_reason', label: 'Deferred for schedule adjustment due to conflict with university examination schedule.', value: 'Deferred for schedule adjustment due to conflict with university examination schedule.', order: 2, isActive: true, isSystemProtected: false },
+  { id: 'opt_def_3', category: 'defer_reason', label: 'Deferred for attachment of Campus Facilities Office venue reservation confirmation.', value: 'Deferred for attachment of Campus Facilities Office venue reservation confirmation.', order: 3, isActive: true, isSystemProtected: false },
+  { id: 'opt_def_4', category: 'defer_reason', label: 'Deferred for clarification and specific alignment of student learning indicators.', value: 'Deferred for clarification and specific alignment of student learning indicators.', order: 4, isActive: true, isSystemProtected: false },
+
+  // Officer & Office Position Roles (editable per organization/office scope)
+  { id: 'opt_role_1', category: 'officer_role', label: 'President', value: 'President', description: 'Student Organization', order: 1, isActive: true, isSystemProtected: false, metadata: { scopes: ['college_org', 'central_org'] } },
+  { id: 'opt_role_2', category: 'officer_role', label: 'Vice-President', value: 'Vice-President', description: 'Central Student Organization', order: 2, isActive: true, isSystemProtected: false, metadata: { scopes: ['central_org'] } },
+  { id: 'opt_role_3', category: 'officer_role', label: 'Governor', value: 'Governor', description: 'College Student Organization', order: 3, isActive: true, isSystemProtected: false, metadata: { scopes: ['college_org'] } },
+  { id: 'opt_role_4', category: 'officer_role', label: 'Vice-Governor', value: 'Vice-Governor', description: 'College Student Organization', order: 4, isActive: true, isSystemProtected: false, metadata: { scopes: ['college_org'] } },
+  { id: 'opt_role_5', category: 'officer_role', label: 'General Secretary', value: 'General Secretary', description: 'Central Student Organization', order: 5, isActive: true, isSystemProtected: false, metadata: { scopes: ['central_org'] } },
+  { id: 'opt_role_6', category: 'officer_role', label: 'Executive Secretary', value: 'Executive Secretary', description: 'Central Student Organization', order: 6, isActive: true, isSystemProtected: false, metadata: { scopes: ['central_org'] } },
+  { id: 'opt_role_7', category: 'officer_role', label: 'Secretary', value: 'Secretary', description: 'Student Organization', order: 7, isActive: true, isSystemProtected: false, metadata: { scopes: ['college_org', 'central_org'] } },
+  { id: 'opt_role_8', category: 'officer_role', label: 'Treasurer', value: 'Treasurer', description: 'Student Organization', order: 8, isActive: true, isSystemProtected: false, metadata: { scopes: ['college_org', 'central_org'] } },
+  { id: 'opt_role_9', category: 'officer_role', label: 'Auditor', value: 'Auditor', description: 'Student Organization', order: 9, isActive: true, isSystemProtected: false, metadata: { scopes: ['college_org', 'central_org'] } },
+  { id: 'opt_role_10', category: 'officer_role', label: 'Mayor', value: 'Mayor', description: 'College Student Organization', order: 10, isActive: true, isSystemProtected: false, metadata: { scopes: ['college_org'] } },
+  { id: 'opt_role_11', category: 'officer_role', label: 'Vice-Mayor', value: 'Vice-Mayor', description: 'College Student Organization', order: 11, isActive: true, isSystemProtected: false, metadata: { scopes: ['college_org'] } },
+  { id: 'opt_role_12', category: 'officer_role', label: 'CBIT Senator', value: 'CBIT Senator', description: 'Supreme Student Council', order: 12, isActive: true, isSystemProtected: false, metadata: { scopes: ['central_org'] } },
+  { id: 'opt_role_13', category: 'officer_role', label: 'Adviser', value: 'Adviser', description: 'Faculty Organization Adviser', order: 13, isActive: true, isSystemProtected: true, metadata: { scopes: ['college_org', 'central_org'] } },
+  { id: 'opt_role_14', category: 'officer_role', label: 'Director for Student Development', value: 'Director for Student Development', description: 'OSD Office', order: 14, isActive: true, isSystemProtected: true, metadata: { scopes: ['osd'] } },
+  { id: 'opt_role_15', category: 'officer_role', label: 'Vice Chancellor for Student Affairs and Services', value: 'Vice Chancellor for Student Affairs and Services', description: 'OVCSAS Office', order: 15, isActive: true, isSystemProtected: true, metadata: { scopes: ['ovcsas'] } },
+  { id: 'opt_role_16', category: 'officer_role', label: 'Staff', value: 'Staff', description: 'Administrative Office Staff', order: 16, isActive: true, isSystemProtected: false, metadata: { scopes: ['osd', 'ovcsas'] } },
+
+  // Sustainable Development Goals (SDGs)
+  { id: 'opt_sdg_1', category: 'sdg', label: 'SDG 1 - No Poverty', value: 'SDG 1 - No Poverty', order: 1, isActive: true, isSystemProtected: false },
+  { id: 'opt_sdg_2', category: 'sdg', label: 'SDG 2 - Zero Hunger', value: 'SDG 2 - Zero Hunger', order: 2, isActive: true, isSystemProtected: false },
+  { id: 'opt_sdg_3', category: 'sdg', label: 'SDG 3 - Good Health and Well-being', value: 'SDG 3 - Good Health and Well-being', order: 3, isActive: true, isSystemProtected: false },
+  { id: 'opt_sdg_4', category: 'sdg', label: 'SDG 4 - Quality Education', value: 'SDG 4 - Quality Education', order: 4, isActive: true, isSystemProtected: false },
+  { id: 'opt_sdg_5', category: 'sdg', label: 'SDG 5 - Gender Equality', value: 'SDG 5 - Gender Equality', order: 5, isActive: true, isSystemProtected: false },
+  { id: 'opt_sdg_6', category: 'sdg', label: 'SDG 6 - Clean Water and Sanitation', value: 'SDG 6 - Clean Water and Sanitation', order: 6, isActive: true, isSystemProtected: false },
+  { id: 'opt_sdg_7', category: 'sdg', label: 'SDG 7 - Affordable and Clean Energy', value: 'SDG 7 - Affordable and Clean Energy', order: 7, isActive: true, isSystemProtected: false },
+  { id: 'opt_sdg_8', category: 'sdg', label: 'SDG 8 - Decent Work and Economic Growth', value: 'SDG 8 - Decent Work and Economic Growth', order: 8, isActive: true, isSystemProtected: false },
+  { id: 'opt_sdg_9', category: 'sdg', label: 'SDG 9 - Industry, Innovation and Infrastructure', value: 'SDG 9 - Industry, Innovation and Infrastructure', order: 9, isActive: true, isSystemProtected: false },
+  { id: 'opt_sdg_10', category: 'sdg', label: 'SDG 10 - Reduced Inequalities', value: 'SDG 10 - Reduced Inequalities', order: 10, isActive: true, isSystemProtected: false },
+  { id: 'opt_sdg_11', category: 'sdg', label: 'SDG 11 - Sustainable Cities and Communities', value: 'SDG 11 - Sustainable Cities and Communities', order: 11, isActive: true, isSystemProtected: false },
+  { id: 'opt_sdg_12', category: 'sdg', label: 'SDG 12 - Responsible Consumption and Production', value: 'SDG 12 - Responsible Consumption and Production', order: 12, isActive: true, isSystemProtected: false },
+  { id: 'opt_sdg_13', category: 'sdg', label: 'SDG 13 - Climate Action', value: 'SDG 13 - Climate Action', order: 13, isActive: true, isSystemProtected: false },
+  { id: 'opt_sdg_14', category: 'sdg', label: 'SDG 14 - Life Below Water', value: 'SDG 14 - Life Below Water', order: 14, isActive: true, isSystemProtected: false },
+  { id: 'opt_sdg_15', category: 'sdg', label: 'SDG 15 - Life on Land', value: 'SDG 15 - Life on Land', order: 15, isActive: true, isSystemProtected: false },
+  { id: 'opt_sdg_16', category: 'sdg', label: 'SDG 16 - Peace, Justice and Strong Institutions', value: 'SDG 16 - Peace, Justice and Strong Institutions', order: 16, isActive: true, isSystemProtected: false },
+  { id: 'opt_sdg_17', category: 'sdg', label: 'SDG 17 - Partnerships for the Goals', value: 'SDG 17 - Partnerships for the Goals', order: 17, isActive: true, isSystemProtected: false },
+
+  // System Settings & Document Branding (Managed in Options Manager -> System Settings & Branding)
+  { id: 'opt_set_campus_code', category: 'system_setting', label: 'campus_code', value: 'MSUN', description: 'Institutional prefix used in DAD & ACRPT control numbers (e.g., MSUN-CBIT-DAD-...)', order: 1, isActive: true, isSystemProtected: true },
+  { id: 'opt_set_org_reg_prefix', category: 'system_setting', label: 'org_reg_prefix', value: 'MSUN-SO', description: 'Registration prefix for student organizations (e.g., MSUN-SO-2026-001)', order: 2, isActive: true, isSystemProtected: true },
+  { id: 'opt_set_email_domain', category: 'system_setting', label: 'email_domain', value: 'msunaawan.edu.ph', description: 'Institutional email domain for auto-generated accounts and documents', order: 3, isActive: true, isSystemProtected: true },
+  { id: 'opt_set_doc_header', category: 'system_setting', label: 'document_header_url', value: '/msun-header.png', description: 'Official document letterhead header image for DAD, ACRPT, and PDF/DOCX exports', order: 4, isActive: true, isSystemProtected: true },
+  { id: 'opt_set_doc_footer', category: 'system_setting', label: 'document_footer_url', value: '/msun-footer.png', description: 'Official document letterhead footer image for DAD, ACRPT, and PDF/DOCX exports', order: 5, isActive: true, isSystemProtected: true }
 ];

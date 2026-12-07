@@ -43,6 +43,7 @@ import {
 import { ORGANIZATIONS, isCollegeOrg, evaluateStepPermission, canOrgConfirmExternalClearance, isStudentOrgForActivity, getWorkflowTimelineForOrg } from '../data/initialData';
 import { apiService } from '../services/api';
 import { notificationService } from '../services/notificationService';
+import { getOptionLabelsByCategory, getEmailDomain } from '../services/optionsService';
 import { runWithActionLoading } from '../services/actionLoading';
 import {
   getAttachmentName,
@@ -335,12 +336,17 @@ const deferReason = ref('');
 const selectedDeferPreset = ref('');
 const resubmitNotes = ref('');
 
-const presetDeferReasons = [
+const dynamicDeferReasons = getOptionLabelsByCategory('defer_reason');
+const DEFAULT_DEFER_REASONS = [
   'Deferred for revision of the proposed budget and supporting itemized quotations.',
   'Deferred for schedule adjustment due to conflict with university examination schedule.',
   'Deferred for attachment of Campus Facilities Office venue reservation confirmation.',
   'Deferred for clarification and specific alignment of student learning indicators.'
 ];
+const presetDeferReasons = computed(() =>
+  dynamicDeferReasons.value.length > 0 ? dynamicDeferReasons.value : DEFAULT_DEFER_REASONS
+);
+const institutionEmailDomain = computed(() => getEmailDomain());
 
 // Smart tab selection based on activity progress phase and module
 watch(
@@ -1355,7 +1361,7 @@ const handleConfirmDeferFromModal = () => {
                     </div>
                     <div>
                       <span class="text-slate-400 block text-[10px] font-semibold">Email Address</span>
-                      <span class="font-semibold text-slate-800">{{ effectiveDadForm.emailAddress || (hasActiveDadData ? '—' : `${(activity.orgId || 'ssc').toLowerCase()}@msunaawan.edu.ph, osd@msunaawan.edu.ph`) }}</span>
+                      <span class="font-semibold text-slate-800">{{ effectiveDadForm.emailAddress || (hasActiveDadData ? '—' : `${(activity.orgId || 'ssc').toLowerCase()}@${institutionEmailDomain}, osd@${institutionEmailDomain}`) }}</span>
                     </div>
                   </div>
 

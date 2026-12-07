@@ -19,6 +19,7 @@ import {
 import { Activity, ActivityDesignForm } from '../types';
 import { isCollegeOrg } from '../data/initialData';
 import { getMsunHeaderBytes, getMsunFooterBytes } from './msunHeaderFooter';
+import { systemOptions } from '../services/optionsService';
 import { resolveDadSignatoryRows, resolveDadOrgAcronym, getDadControlNo, resolveDadPoeLine } from './dadSignatories';
 
 /**
@@ -323,25 +324,30 @@ export async function generateDadDocxBlob(
     ];
   })();
 
-  const ALL_SDGS = [
-    'SDG 1- No Poverty',
-    'SDG 2- Zero Hunger',
-    'SDG 3- Good Health and Well-being',
-    'SDG 4- Quality Education',
-    'SDG 5- Gender Equality',
-    'SDG 6- Clean Water and Sanitation',
-    'SDG 7- Affordable and Clean Energy',
-    'SDG 8- Decent Work and Economic Growth',
-    'SDG 9- Industry, Innovation and Infrastructure',
-    'SDG 10- Reduced Inequalities',
-    'SDG 11- Sustainable Cities and Communities',
-    'SDG 12- Responsible Consumption and Production',
-    'SDG 13- Climate Action',
-    'SDG 14- Life Below Water',
-    'SDG 15- Life on Land',
-    'SDG 16- Peace, Justice and Strong Institutions',
-    'SDG 17- Partnerships for the Goals'
+  const DEFAULT_SDGS = [
+    'SDG 1 - No Poverty',
+    'SDG 2 - Zero Hunger',
+    'SDG 3 - Good Health and Well-being',
+    'SDG 4 - Quality Education',
+    'SDG 5 - Gender Equality',
+    'SDG 6 - Clean Water and Sanitation',
+    'SDG 7 - Affordable and Clean Energy',
+    'SDG 8 - Decent Work and Economic Growth',
+    'SDG 9 - Industry, Innovation and Infrastructure',
+    'SDG 10 - Reduced Inequalities',
+    'SDG 11 - Sustainable Cities and Communities',
+    'SDG 12 - Responsible Consumption and Production',
+    'SDG 13 - Climate Action',
+    'SDG 14 - Life Below Water',
+    'SDG 15 - Life on Land',
+    'SDG 16 - Peace, Justice and Strong Institutions',
+    'SDG 17 - Partnerships for the Goals'
   ];
+  const dynamicSdgs = systemOptions.value
+    .filter(o => o.category === 'sdg' && o.isActive !== false)
+    .sort((a, b) => (a.order - b.order) || a.label.localeCompare(b.label))
+    .map(o => o.label);
+  const ALL_SDGS = dynamicSdgs.length > 0 ? dynamicSdgs : DEFAULT_SDGS;
 
   const userSdgs = form.sdgsAchieved || [];
 
@@ -1089,8 +1095,9 @@ export async function generateDadDocxBlob(
   );
 
   // Row 8: Section G: Sustainable Development Goals Achieved (with inner SDG table)
-  const col1Sdgs = ALL_SDGS.slice(0, 9);
-  const col2Sdgs = ALL_SDGS.slice(9);
+  const sdgSplitIdx = Math.ceil(ALL_SDGS.length / 2);
+  const col1Sdgs = ALL_SDGS.slice(0, sdgSplitIdx);
+  const col2Sdgs = ALL_SDGS.slice(sdgSplitIdx);
 
   const sdgRows = col1Sdgs.map((sdg1, idx) => {
     const sdg2 = col2Sdgs[idx] || '';

@@ -30,6 +30,7 @@ import {
   syncTemplatesWithBackend,
   saveTemplateToDb,
   duplicateTemplateInDb,
+  setDefaultTemplateInDb,
   deleteTemplateFromDb,
   subscribeToOrganizations,
   type Unsubscribe
@@ -85,7 +86,8 @@ import {
   Filter,
   Tag,
   AlertCircle,
-  Info
+  Info,
+  Star
 } from 'lucide-vue-next';
 
 const props = defineProps<{
@@ -93,6 +95,8 @@ const props = defineProps<{
   activities?: Activity[];
   organizations?: StudentOrganization[];
   activeFiscalYear?: string;
+  initialTab?: 'fiscal_years' | 'organizations_explorer' | 'template_builder';
+  initialTemplateId?: string;
 }>();
 
 const emit = defineEmits<{
@@ -104,7 +108,9 @@ const emit = defineEmits<{
 }>();
 
 // Main View Tabs: 'fiscal_years' | 'organizations_explorer' | 'template_builder'
-const currentViewTab = ref<'fiscal_years' | 'organizations_explorer' | 'template_builder'>('fiscal_years');
+const currentViewTab = ref<'fiscal_years' | 'organizations_explorer' | 'template_builder'>(
+  props.initialTab || 'fiscal_years'
+);
 
 // Local reactive fiscal years, templates, and organizations
 const fiscalYears = ref<FiscalYear[]>([]);
@@ -310,6 +316,7 @@ const fyStatusFilter = ref<string>('ALL');
 const isCreateFyModalOpen = ref(false);
 const isEditingFy = ref(false);
 
+const defaultNextFyYear = new Date().getFullYear() + 1;
 const fyForm = ref<{
   id: string;
   name: string;
@@ -325,10 +332,10 @@ const fyForm = ref<{
   id: '',
   name: '',
   fiscalYear: '',
-  startDate: '2028-01-01',
-  endDate: '2028-12-31',
-  submissionStartDate: '2027-10-01',
-  submissionDeadline: '2028-03-31',
+  startDate: `${defaultNextFyYear}-01-01`,
+  endDate: `${defaultNextFyYear}-12-31`,
+  submissionStartDate: `${defaultNextFyYear - 1}-10-01`,
+  submissionDeadline: `${defaultNextFyYear}-03-31`,
   status: 'Open',
   templateId: 'TEMPLATE-MSUN-DEFAULT',
   notes: ''
@@ -359,7 +366,7 @@ const handleOpenCreateFyModal = () => {
     submissionStartDate: `${nextYear - 1}-10-01`,
     submissionDeadline: `${nextYear}-03-31`,
     status: 'Open',
-    templateId: templates.value[0]?.id || 'TEMPLATE-MSUN-DEFAULT',
+    templateId: templates.value.find(t => t.isDefault)?.id || templates.value[0]?.id || 'TEMPLATE-MSUN-DEFAULT',
     notes: `Official Fiscal Year ${nextYear} Action Plan repository for MSU Naawan accredited student organizations.`
   };
   isEditingFy.value = false;
@@ -610,7 +617,15 @@ const confirmDeleteFy = async () => {
 // ============================================================================
 // 2. ORGANIZATION ACTION PLANS EXPLORER (ORGANIZED BY REGISTERED ORG)
 // ============================================================================
-const selectedExplorerFy = ref<string>('FY 2027');
+const resolveInitialExplorerFy = (): string => {
+  try {
+    const list = getFiscalYears();
+    const active = list.find(f => f.status === 'Open' || f.isSubmissionActive) || list[0];
+    if (active) return active.name || active.fiscalYear;
+  } catch {}
+  return `FY ${new Date().getFullYear()}`;
+};
+const selectedExplorerFy = ref<string>(props.activeFiscalYear || resolveInitialExplorerFy());
 const explorerSearch = ref('');
 const expandedExplorerOrgs = ref<Set<string>>(new Set(['SENSSO', 'SSC']));
 const activeOrgPlanSection = ref<Record<string, 'proposed' | 'approved' | 'deferred'>>({});
@@ -753,7 +768,25 @@ const handleViewInExplorer = (fyName: string) => {
 // ============================================================================
 // 3. ACTION PLAN TEMPLATE BUILDER LOGIC (UPDATE 2)
 // ============================================================================
-const selectedTemplateId = ref<string>('TEMPLATE-MSUN-DEFAULT');
+const selectedTemplateId = ref<string>(props.initialTemplateId || 'TEMPLATE-MSUN-DEFAULT');
+
+watch(
+  () => props.initialTab,
+  (tab) => {
+    if (tab) {
+      currentViewTab.value = tab;
+    }
+  }
+);
+
+watch(
+  () => props.initialTemplateId,
+  (tplId) => {
+    if (tplId) {
+      selectedTemplateId.value = tplId;
+    }
+  }
+);
 const isCreateTemplateModalOpen = ref(false);
 const isAddColumnModalOpen = ref(false);
 const isSavingTemplate = ref(false);
@@ -1106,6 +1139,42 @@ const handlePublishTemplate = async () => {
   }
 };
 
+const handleSetDefaultTemplate = async (templateId: string) => {
+  if (isSavingTemplate.value) return;
+  const target = templates.value.find(t => t.id === templateId);
+  if (!target || target.isDefault) return;
+
+  isSavingTemplate.value = true;
+  try {
+    await runWithActionLoading(
+      {
+        title: 'Updating Default Template...',
+        itemName: target.name,
+        message: 'Setting this template as the active default system template in the database. Please wait...',
+        tone: 'emerald'
+      },
+      async () => {
+        const updated = await setDefaultTemplateInDb(templateId);
+        loadLocalData();
+        if (updated && editableTemplate.value.id === updated.id) {
+          editableTemplate.value = JSON.parse(JSON.stringify(updated));
+        }
+        await nextTick();
+      }
+    );
+    emit(
+      'showToast',
+      'Default Template Updated',
+      `"${target.name}" is now the active system default template for new and fallback fiscal years.`,
+      'success'
+    );
+  } catch (err: any) {
+    emit('showToast', 'Update Failed', err?.message || 'Could not update default template.', 'warning');
+  } finally {
+    isSavingTemplate.value = false;
+  }
+};
+
 const isDeleteTemplateModalOpen = ref(false);
 const templateToDelete = ref<ActionPlanTemplate | null>(null);
 const templateDeleteAssignedFyName = ref<string | null>(null);
@@ -1115,8 +1184,13 @@ const handleDeleteTemplate = (templateId: string) => {
   const target = templates.value.find(t => t.id === templateId);
   if (!target) return;
 
-  if (target.isDefault || target.id === 'TEMPLATE-MSUN-DEFAULT') {
-    emit('showToast', 'Cannot Delete Default', 'The standard default MSUN template cannot be deleted.', 'warning');
+  if (target.isDefault) {
+    emit('showToast', 'Cannot Delete Default', 'Set another template as the default system template before deleting this one.', 'warning');
+    return;
+  }
+
+  if (templates.value.length <= 1) {
+    emit('showToast', 'Cannot Delete Template', 'At least one Action Plan template must remain in the system.', 'warning');
     return;
   }
 
@@ -2206,7 +2280,7 @@ const previewTotalBudget = computed(() => {
               class="px-3 py-1.5 text-xs font-bold bg-slate-50 border border-slate-300 rounded-xl text-slate-800 focus:ring-2 focus:ring-blue-600 cursor-pointer"
             >
               <option v-for="t in templates" :key="t.id" :value="t.id">
-                {{ t.name }} - {{ t.status }}
+                {{ t.name }} - {{ t.status }}{{ t.isDefault ? ' ★ Default' : '' }}
               </option>
             </select>
           </div>
@@ -2239,6 +2313,22 @@ const previewTotalBudget = computed(() => {
             <span>{{ canPublishTemplate ? 'Publish Template' : 'Published' }}</span>
           </button>
 
+          <!-- Set as Default Template Button -->
+          <button
+            type="button"
+            @click="handleSetDefaultTemplate(editableTemplate.id)"
+            :disabled="isSavingTemplate || editableTemplate.isDefault"
+            :class="editableTemplate.isDefault
+              ? 'px-3.5 py-2 text-xs font-bold rounded-xl bg-amber-50 text-amber-800 border border-amber-300 flex items-center gap-1.5 cursor-default'
+              : 'px-3.5 py-2 text-xs font-bold rounded-xl bg-white hover:bg-amber-50 text-amber-800 border border-amber-300 shadow-2xs transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed'"
+            :title="editableTemplate.isDefault
+              ? 'This template is currently the active system default'
+              : 'Set this template as the active default system template (auto-publishes if Draft)'"
+          >
+            <Star class="w-3.5 h-3.5" :class="editableTemplate.isDefault ? 'fill-amber-500 text-amber-600' : 'text-amber-600'" />
+            <span>{{ editableTemplate.isDefault ? 'Default Template' : 'Set as Default' }}</span>
+          </button>
+
           <!-- New Template Button -->
           <button
             type="button"
@@ -2266,9 +2356,9 @@ const previewTotalBudget = computed(() => {
           <button
             type="button"
             @click="handleDeleteTemplate(editableTemplate.id)"
-            :disabled="editableTemplate.isDefault || editableTemplate.id === 'TEMPLATE-MSUN-DEFAULT'"
+            :disabled="editableTemplate.isDefault || templates.length <= 1"
             class="px-3 py-2 text-xs font-bold rounded-xl border border-rose-200 text-rose-700 bg-rose-50/80 hover:bg-rose-100 disabled:opacity-40 disabled:cursor-not-allowed transition flex items-center gap-1.5 cursor-pointer"
-            :title="editableTemplate.isDefault || editableTemplate.id === 'TEMPLATE-MSUN-DEFAULT' ? 'Default system template cannot be deleted' : 'Permanently delete this template'"
+            :title="editableTemplate.isDefault ? 'Set another template as default before deleting this template' : 'Permanently delete this template'"
           >
             <Trash2 class="w-3.5 h-3.5" />
             <span>Delete Template</span>

@@ -157,13 +157,36 @@ watch(
   { immediate: true }
 );
 
-// Target Fiscal Year (defaults to Fiscal Year 2027 across all councils, synced with parent prop)
-const selectedFiscalYear = ref<string>(props.fiscalYear || 'Fiscal Year 2027');
+// Resolve default active Fiscal Year dynamically from DB (prefers Open FY, then current year)
+const resolveDefaultActiveFiscalYear = (): string => {
+  try {
+    const list = getFiscalYears();
+    const active = list.find(f => f.status === 'Open' || f.isSubmissionActive) || list[0];
+    if (active) {
+      const digits = (active.name || active.fiscalYear || '').replace(/\D/g, '');
+      if (digits) return `Fiscal Year ${digits}`;
+      return active.name || active.fiscalYear;
+    }
+  } catch {}
+  return `Fiscal Year ${new Date().getFullYear()}`;
+};
+
+const defaultActiveFiscalYear = resolveDefaultActiveFiscalYear();
+const selectedFiscalYear = ref<string>(props.fiscalYear || defaultActiveFiscalYear);
 const dynamicFiscalYears = getOptionLabelsByCategory('fiscal_year');
 const allFiscalYearsList = computed(() => {
-  const years = dynamicFiscalYears.value.length > 0
-    ? dynamicFiscalYears.value
-    : ['Fiscal Year 2027', 'Fiscal Year 2026', 'Fiscal Year 2025', 'Fiscal Year 2028'];
+  const cy = new Date().getFullYear();
+  const dbFyNames = fiscalYears.value
+    .map(f => {
+      const digits = (f.name || f.fiscalYear || '').replace(/\D/g, '');
+      return digits ? `Fiscal Year ${digits}` : (f.name || f.fiscalYear);
+    })
+    .filter(Boolean);
+  const years = dbFyNames.length > 0
+    ? dbFyNames
+    : (dynamicFiscalYears.value.length > 0
+      ? dynamicFiscalYears.value
+      : [`Fiscal Year ${cy + 1}`, `Fiscal Year ${cy}`, `Fiscal Year ${cy - 1}`]);
   const list = ['All Fiscal Years', ...years];
   if (selectedFiscalYear.value && !list.includes(selectedFiscalYear.value)) {
     list.push(selectedFiscalYear.value);
@@ -254,11 +277,15 @@ const currentTemplate = computed<ActionPlanTemplate>(() => {
     if (t) return t;
   }
 
+  const defaultTpl =
+    templates.value.find(t => t.isDefault && t.status === 'Published') ||
+    templates.value.find(t => t.isDefault);
+  if (defaultTpl) return defaultTpl;
+
   const published = templates.value.find(t => t.status === 'Published');
   if (published) return published;
 
-  const defaultTpl = templates.value.find(t => t.isDefault || t.id === 'TEMPLATE-MSUN-DEFAULT');
-  return defaultTpl || templates.value[0] || DEFAULT_MSUN_ACTION_PLAN_TEMPLATE;
+  return templates.value[0] || DEFAULT_MSUN_ACTION_PLAN_TEMPLATE;
 });
 
 // Dynamic header layout calculation for the live matrix table
@@ -747,7 +774,7 @@ const hasUnresolvedActivities = computed(() => {
 const handleCopyToCurrentFiscalYear = async (origAct: Activity) => {
   const currentFy = selectedFiscalYear.value && selectedFiscalYear.value !== 'ALL' && selectedFiscalYear.value !== 'All Fiscal Years'
     ? selectedFiscalYear.value
-    : 'Fiscal Year 2027';
+    : resolveDefaultActiveFiscalYear();
   const newActivityId = `ACT-${origAct.orgId}-${Date.now().toString().slice(-5)}`;
 
   const copiedActivity: Activity = {

@@ -165,6 +165,383 @@ var init_types = __esm({
   }
 });
 
+// src/utils/accomplishmentSignatories.ts
+var init_accomplishmentSignatories = __esm({
+  "src/utils/accomplishmentSignatories.ts"() {
+    init_optionsService();
+  }
+});
+
+// src/utils/controlNumber.ts
+var init_controlNumber = __esm({
+  "src/utils/controlNumber.ts"() {
+    init_optionsService();
+  }
+});
+
+// src/utils/dadSignatories.ts
+var init_dadSignatories = __esm({
+  "src/utils/dadSignatories.ts"() {
+    init_initialData();
+    init_accomplishmentSignatories();
+    init_controlNumber();
+    init_optionsService();
+  }
+});
+
+// src/utils/templateValidation.ts
+function normalizeTemplateName(name) {
+  return String(name || "").trim().replace(/\s+/g, " ");
+}
+function validateTemplateName(rawName, existingTemplates, excludeTemplateId) {
+  const normalizedName = normalizeTemplateName(rawName);
+  if (!normalizedName) {
+    return { valid: false, normalizedName, error: "Template Name is required." };
+  }
+  if (normalizedName.length < TEMPLATE_NAME_MIN_LENGTH) {
+    return {
+      valid: false,
+      normalizedName,
+      error: `Template Name must be at least ${TEMPLATE_NAME_MIN_LENGTH} characters.`
+    };
+  }
+  if (normalizedName.length > TEMPLATE_NAME_MAX_LENGTH) {
+    return {
+      valid: false,
+      normalizedName,
+      error: `Template Name must be ${TEMPLATE_NAME_MAX_LENGTH} characters or fewer.`
+    };
+  }
+  const targetKey = normalizedName.toLowerCase();
+  const conflict = existingTemplates.find((t) => {
+    if (excludeTemplateId && t.id === excludeTemplateId) return false;
+    return normalizeTemplateName(t.name).toLowerCase() === targetKey;
+  });
+  if (conflict) {
+    return {
+      valid: false,
+      normalizedName,
+      error: `A template named "${conflict.name}" already exists. Please use a distinct name.`
+    };
+  }
+  return { valid: true, normalizedName };
+}
+function generateUniqueTemplateCopyName(sourceName, existingTemplates) {
+  const cleanSource = normalizeTemplateName(sourceName) || "Template";
+  const baseCopy = cleanSource.toLowerCase().startsWith("copy of ") ? cleanSource.replace(/\s+\(\d+\)$/, "") : `Copy of ${cleanSource}`;
+  const existingKeys = new Set(
+    existingTemplates.map((t) => normalizeTemplateName(t.name).toLowerCase())
+  );
+  if (!existingKeys.has(baseCopy.toLowerCase())) {
+    return baseCopy.slice(0, TEMPLATE_NAME_MAX_LENGTH);
+  }
+  let counter = 2;
+  while (counter < 1e3) {
+    const suffix = ` (${counter})`;
+    const candidate = `${baseCopy.slice(0, TEMPLATE_NAME_MAX_LENGTH - suffix.length)}${suffix}`;
+    if (!existingKeys.has(candidate.toLowerCase())) {
+      return candidate;
+    }
+    counter += 1;
+  }
+  return `${baseCopy.slice(0, TEMPLATE_NAME_MAX_LENGTH - 8)} (${Date.now().toString(36)})`;
+}
+var TEMPLATE_NAME_MIN_LENGTH, TEMPLATE_NAME_MAX_LENGTH;
+var init_templateValidation = __esm({
+  "src/utils/templateValidation.ts"() {
+    TEMPLATE_NAME_MIN_LENGTH = 3;
+    TEMPLATE_NAME_MAX_LENGTH = 120;
+  }
+});
+
+// src/utils/passwordValidation.ts
+function getPasswordRequirementChecks(password) {
+  const safe = typeof password === "string" ? password : "";
+  return {
+    minLength: safe.length >= 8 && safe.length <= 128,
+    upperAndLower: /[A-Z]/.test(safe) && /[a-z]/.test(safe),
+    hasNumber: /[0-9]/.test(safe),
+    hasSpecial: /[^A-Za-z0-9\s]/.test(safe)
+  };
+}
+function validateStrongPasswordRequirements(password) {
+  const emptyChecks = {
+    minLength: false,
+    upperAndLower: false,
+    hasNumber: false,
+    hasSpecial: false
+  };
+  if (typeof password !== "string" || password.length === 0) {
+    return { valid: false, message: "Password is required.", checks: emptyChecks };
+  }
+  if (password.trim().length === 0) {
+    return {
+      valid: false,
+      message: "Password cannot consist solely of whitespace.",
+      checks: emptyChecks
+    };
+  }
+  if (password !== password.trim()) {
+    return {
+      valid: false,
+      message: "Password cannot start or end with spaces.",
+      checks: getPasswordRequirementChecks(password)
+    };
+  }
+  const checks = getPasswordRequirementChecks(password);
+  if (password.length > 128) {
+    return {
+      valid: false,
+      message: "Password must not exceed 128 characters.",
+      checks
+    };
+  }
+  if (!checks.minLength) {
+    return {
+      valid: false,
+      message: "Password must be at least 8 characters long.",
+      checks
+    };
+  }
+  if (!checks.upperAndLower) {
+    return {
+      valid: false,
+      message: "Password must contain both uppercase and lowercase letters.",
+      checks
+    };
+  }
+  if (!checks.hasNumber) {
+    return {
+      valid: false,
+      message: "Password must contain at least one number.",
+      checks
+    };
+  }
+  if (!checks.hasSpecial) {
+    return {
+      valid: false,
+      message: "Password must contain at least one special character.",
+      checks
+    };
+  }
+  return { valid: true, checks };
+}
+var init_passwordValidation = __esm({
+  "src/utils/passwordValidation.ts"() {
+  }
+});
+
+// src/services/auth.ts
+function sanitizeUserAccount(raw) {
+  const copy = { ...raw || {} };
+  delete copy.password;
+  delete copy.passwordHash;
+  delete copy.password_hash;
+  delete copy.newPassword;
+  delete copy.currentPassword;
+  delete copy.confirmPassword;
+  return copy;
+}
+var init_auth = __esm({
+  "src/services/auth.ts"() {
+    init_initialData();
+    init_organizationUtils();
+    init_passwordValidation();
+  }
+});
+
+// src/services/db.ts
+import { ref } from "vue";
+function readLS(key) {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (key === LS_USERS && Array.isArray(parsed)) {
+        return parsed.map((u) => sanitizeUserAccount(u));
+      }
+      if (key === LS_ORGANIZATIONS && Array.isArray(parsed) && parsed.length > 0) {
+        syncGlobalOrganizationsList(parsed);
+      }
+      return parsed;
+    }
+  } catch {
+  }
+  return [];
+}
+var LS_USERS, LS_ORGANIZATIONS, liveOrganizations, dbStatus, dbErrorMessage, lastSyncTime;
+var init_db = __esm({
+  "src/services/db.ts"() {
+    init_initialData();
+    init_dadSignatories();
+    init_organizationUtils();
+    init_templateValidation();
+    init_auth();
+    LS_USERS = "msun_user_accounts";
+    LS_ORGANIZATIONS = "msun_student_organizations";
+    liveOrganizations = ref(
+      (() => {
+        const cached = readLS(LS_ORGANIZATIONS);
+        const list = cached.length > 0 ? cached : INITIAL_ORGANIZATIONS.map((o) => ({ ...o }));
+        syncGlobalOrganizationsList(list);
+        return list;
+      })()
+    );
+    dbStatus = ref("connected");
+    dbErrorMessage = ref("");
+    lastSyncTime = ref(/* @__PURE__ */ new Date());
+  }
+});
+
+// src/services/optionsService.ts
+import { ref as ref2, computed } from "vue";
+function sanitizeOptionList(list) {
+  return list.filter((o) => {
+    if (!o) return false;
+    if (o.id === "opt_off_3") return false;
+    if ((o.value || "").trim().toUpperCase() === "OSA") return false;
+    if ((o.label || "").trim().toUpperCase() === "OSA") return false;
+    return true;
+  });
+}
+function ensureSeededCategories(list) {
+  const result = [...list];
+  let changed = false;
+  const hasWeekOptions = result.some((o) => o.category === "timeframe_week");
+  let alreadyMigrated = false;
+  if (typeof localStorage !== "undefined") {
+    try {
+      alreadyMigrated = localStorage.getItem(LS_WEEK_SEED_FLAG) === "1";
+    } catch {
+    }
+  }
+  if (!hasWeekOptions && !alreadyMigrated) {
+    const weekSeeds = INITIAL_DROPDOWN_OPTIONS.filter((o) => o.category === "timeframe_week");
+    const existingIds2 = new Set(result.map((o) => o.id));
+    weekSeeds.forEach((seed) => {
+      if (!existingIds2.has(seed.id)) {
+        result.push({ ...seed });
+        changed = true;
+      }
+    });
+  }
+  if ((hasWeekOptions || changed) && !alreadyMigrated && typeof localStorage !== "undefined") {
+    try {
+      localStorage.setItem(LS_WEEK_SEED_FLAG, "1");
+    } catch {
+    }
+  }
+  const actSeeds = INITIAL_DROPDOWN_OPTIONS.filter((o) => o.category === "activity_type");
+  const existingIds = new Set(result.map((o) => o.id));
+  const existingActValues = new Set(result.filter((o) => o.category === "activity_type").map((o) => (o.value || "").trim().toLowerCase()));
+  actSeeds.forEach((seed) => {
+    if (!existingIds.has(seed.id) && !existingActValues.has((seed.value || "").trim().toLowerCase())) {
+      result.push({ ...seed });
+      existingIds.add(seed.id);
+      changed = true;
+    }
+  });
+  const autoSeedCategories = [
+    "official_signatory",
+    "accreditation_requirement",
+    "defer_reason",
+    "officer_role",
+    "sdg",
+    "system_setting"
+  ];
+  const existingCats = new Set(result.map((o) => o.category));
+  for (const cat of autoSeedCategories) {
+    if (!existingCats.has(cat)) {
+      const seeds = INITIAL_DROPDOWN_OPTIONS.filter((o) => o.category === cat);
+      seeds.forEach((seed) => {
+        if (!existingIds.has(seed.id)) {
+          result.push({ ...seed });
+          existingIds.add(seed.id);
+          changed = true;
+        }
+      });
+    }
+  }
+  INITIAL_DROPDOWN_OPTIONS.filter((o) => o.category === "system_setting" || o.category === "official_signatory").forEach((seed) => {
+    if (!existingIds.has(seed.id)) {
+      result.push({ ...seed });
+      existingIds.add(seed.id);
+      changed = true;
+    }
+  });
+  return { options: result, changed };
+}
+function loadInitialOptions() {
+  try {
+    const raw = localStorage.getItem(LS_SYSTEM_OPTIONS);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const sanitized = sanitizeOptionList(parsed);
+        const { options, changed } = ensureSeededCategories(sanitized);
+        if (changed) {
+          try {
+            localStorage.setItem(LS_SYSTEM_OPTIONS, JSON.stringify(options));
+          } catch {
+          }
+        }
+        return options;
+      }
+    }
+  } catch (err) {
+    console.warn("[OptionsService] Error loading localStorage options:", err);
+  }
+  return sanitizeOptionList([...INITIAL_DROPDOWN_OPTIONS]);
+}
+function persistOptions() {
+  try {
+    systemOptions.value = sanitizeOptionList(systemOptions.value);
+    localStorage.setItem(LS_SYSTEM_OPTIONS, JSON.stringify(systemOptions.value));
+  } catch (err) {
+    console.warn("[OptionsService] Error saving to localStorage:", err);
+  }
+}
+async function syncOptionsWithBackend() {
+  try {
+    const res = await fetch("/api/options", { credentials: "include", cache: "no-store" });
+    if (res.ok) {
+      isOptionsBackendSynced.value = true;
+      const json = await res.json();
+      if (json.success && Array.isArray(json.data)) {
+        const sanitized = sanitizeOptionList(json.data);
+        const { options } = ensureSeededCategories(sanitized);
+        systemOptions.value = options;
+        persistOptions();
+      }
+    } else if (res.status === 404 || res.status === 502 || res.status === 503) {
+      isOptionsBackendSynced.value = false;
+    }
+  } catch (err) {
+    if (err instanceof TypeError) {
+      isOptionsBackendSynced.value = false;
+    }
+  }
+}
+var LS_SYSTEM_OPTIONS, LS_WEEK_SEED_FLAG, systemOptions, isOptionsBackendSynced;
+var init_optionsService = __esm({
+  "src/services/optionsService.ts"() {
+    init_initialData();
+    init_db();
+    LS_SYSTEM_OPTIONS = "msun_system_dropdown_options";
+    LS_WEEK_SEED_FLAG = "msun_options_seed_timeframe_week_v1";
+    systemOptions = ref2(loadInitialOptions());
+    isOptionsBackendSynced = ref2(true);
+    try {
+      systemOptions.value = sanitizeOptionList(systemOptions.value);
+      if (typeof localStorage !== "undefined") {
+        localStorage.setItem(LS_SYSTEM_OPTIONS, JSON.stringify(systemOptions.value));
+      }
+    } catch (e) {
+    }
+    syncOptionsWithBackend();
+  }
+});
+
 // src/utils/organizationUtils.ts
 function findMatchingOrgConfig(identifier, options) {
   if (!identifier) return void 0;
@@ -181,7 +558,7 @@ function detectAccountParentOrgAndRole(acc, options) {
   const orgName = (acc.orgName || "").toLowerCase();
   const role = (acc.role || "").toLowerCase();
   const email = (acc.email || "").toLowerCase();
-  if (acc.role === "ROLE_ADMIN" || acc.role === "System Administrator" || acc.role === "SysAd" || acc.displayRole === "SysAd" || acc.selectedRole === "SysAd" || orgId === "ADMIN" || email === "admin@msunaawan.edu.ph" || email === "hazelanne.mapula@msunaawan.edu.ph" || role.includes("admin")) {
+  if (acc.role === "ROLE_ADMIN" || acc.role === "System Administrator" || acc.role === "SysAd" || acc.displayRole === "SysAd" || acc.selectedRole === "SysAd" || orgId === "ADMIN" || role.includes("admin")) {
     return {
       parentOrg: "ADMIN",
       subOrg: "",
@@ -349,6 +726,7 @@ var ORGANIZATION_OPTIONS, getAccountDisplayRole;
 var init_organizationUtils = __esm({
   "src/utils/organizationUtils.ts"() {
     init_types();
+    init_optionsService();
     ORGANIZATION_OPTIONS = [
       // University Offices
       {
@@ -442,7 +820,7 @@ var init_organizationUtils = __esm({
       const role = (acc.role || "").toLowerCase();
       const orgId = (acc.orgId || "").toUpperCase();
       const email = (acc.email || "").toLowerCase();
-      if (acc.role === "ROLE_ADMIN" || acc.role === "SysAd" || acc.role === "System Administrator" || acc.displayRole === "SysAd" || acc.selectedRole === "SysAd" || orgId === "ADMIN" || email === "admin@msunaawan.edu.ph" || email === "hazelanne.mapula@msunaawan.edu.ph" || role.includes("admin")) {
+      if (acc.role === "ROLE_ADMIN" || acc.role === "SysAd" || acc.role === "System Administrator" || acc.displayRole === "SysAd" || acc.selectedRole === "SysAd" || orgId === "ADMIN" || role.includes("admin")) {
         return "SysAd";
       }
       const isAdviser = acc.role === "ROLE_ADVISER" || acc.role === "Faculty Adviser" || acc.role === "Organization Adviser" || acc.selectedRole === "Adviser" || acc.displayRole && acc.displayRole.toLowerCase().includes("adviser") || email.includes(".adviser@") || acc.name && acc.name.toLowerCase().includes("adviser");
@@ -502,8 +880,17 @@ var init_organizationUtils = __esm({
 // src/data/initialData.ts
 function isCollegeOrg(orgId) {
   if (!orgId) return false;
-  const upper = orgId.toUpperCase();
-  if (NON_COLLEGE_ORGS.includes(upper)) return false;
+  const upper = orgId.trim().toUpperCase();
+  if (!upper) return false;
+  const matchedOrg = ORGANIZATIONS.find((o) => {
+    const oId = (o.id || "").trim().toUpperCase();
+    const oAcr = (o.acronym || "").trim().toUpperCase();
+    return oId === upper || oAcr === upper;
+  });
+  const explicitType = String(matchedOrg?.type || matchedOrg?.organizationType || "").trim().toUpperCase();
+  if (explicitType === "CENTRAL") return false;
+  if (explicitType === "COLLEGE") return true;
+  if (NON_COLLEGE_ORGS.map((n) => n.toUpperCase()).includes(upper)) return false;
   return [
     "CBIT",
     "CBIT SEC",
@@ -514,7 +901,7 @@ function isCollegeOrg(orgId) {
     "FIMSSO",
     "CESS",
     "CESS SO"
-  ].includes(upper) || upper.startsWith("C");
+  ].includes(upper);
 }
 function isDadFormCompleted(activity) {
   return Boolean(activity?.designForm?.isCompleted);
@@ -789,6 +1176,8 @@ var init_initialData = __esm({
         id: "SSC",
         name: "Supreme Student Council",
         acronym: "SSC",
+        type: "CENTRAL",
+        organizationType: "CENTRAL",
         nature: "Apex Student Government & Institutional Representation",
         status: "Active",
         registeredNumber: "MSUN-SO-2026-001",
@@ -818,6 +1207,8 @@ var init_initialData = __esm({
         id: "CBIT",
         name: "College of Business and Information Technology Student Executive Council",
         acronym: "CBIT SEC",
+        type: "COLLEGE",
+        organizationType: "COLLEGE",
         nature: "Academic & Information Technology Student Council",
         status: "Active",
         registeredNumber: "MSUN-SO-2026-002",
@@ -846,6 +1237,8 @@ var init_initialData = __esm({
         id: "CESS",
         name: "College of Education and Social Sciences Student Organization",
         acronym: "CESS SO",
+        type: "COLLEGE",
+        organizationType: "COLLEGE",
         nature: "Academic & Professional Education and Social Sciences Council",
         status: "Active",
         registeredNumber: "MSUN-SO-2026-003",
@@ -873,6 +1266,8 @@ var init_initialData = __esm({
         id: "CELS",
         name: "Environment and Life Sciences Student Alliance",
         acronym: "ELSSA",
+        type: "COLLEGE",
+        organizationType: "COLLEGE",
         nature: "Environmental, Biological & Life Sciences Academic Council",
         status: "Active",
         registeredNumber: "MSUN-SO-2026-004",
@@ -900,6 +1295,8 @@ var init_initialData = __esm({
         id: "CMFS",
         name: "Fisheries and Marine Science Student Organization",
         acronym: "FIMSSO",
+        type: "COLLEGE",
+        organizationType: "COLLEGE",
         nature: "Marine Research, Aquaculture & Fisheries Sciences",
         status: "Active",
         registeredNumber: "MSUN-SO-2026-005",
@@ -927,6 +1324,8 @@ var init_initialData = __esm({
         id: "KAABAG",
         name: "KAABAG Student Peer Facilitators",
         acronym: "KAABAG",
+        type: "CENTRAL",
+        organizationType: "CENTRAL",
         nature: "Mental Health, Peer Counseling & Community Welfare Alliance",
         status: "Active",
         registeredNumber: "MSUN-SO-2026-006",
@@ -954,6 +1353,8 @@ var init_initialData = __esm({
         id: "SenSo",
         name: "Senior Student Society",
         acronym: "SENSSO",
+        type: "CENTRAL",
+        organizationType: "CENTRAL",
         nature: "Senior Student Council & Graduating Class Guild",
         status: "Active",
         registeredNumber: "MSUN-SO-2026-008",
@@ -1533,7 +1934,67 @@ var init_initialData = __esm({
       { id: "opt_rat_1", category: "rating", label: "4 - Outstanding (Fully Achieved)", value: "4 - Outstanding (Fully Achieved)", order: 1, isActive: true, isSystemProtected: false },
       { id: "opt_rat_2", category: "rating", label: "3 - Largely Achieved", value: "3 - Largely Achieved", order: 2, isActive: true, isSystemProtected: false },
       { id: "opt_rat_3", category: "rating", label: "2 - Partially Achieved", value: "2 - Partially Achieved", order: 3, isActive: true, isSystemProtected: false },
-      { id: "opt_rat_4", category: "rating", label: "1 - Not Achieved", value: "1 - Not Achieved", order: 4, isActive: true, isSystemProtected: false }
+      { id: "opt_rat_4", category: "rating", label: "1 - Not Achieved", value: "1 - Not Achieved", order: 4, isActive: true, isSystemProtected: false },
+      // Official Document Signatories (Auto-resolved from live accounts where available, editable in Options Manager)
+      { id: "opt_sig_osd", category: "official_signatory", label: "SYLVIA C. LABIAL, RPM", value: "OSD_DIRECTOR", description: "Director, OSD", order: 1, isActive: true, isSystemProtected: true, metadata: { slot: "OSD_DIRECTOR", slotLabel: "OSD Director", autoResolveRole: "ROLE_OSD" } },
+      { id: "opt_sig_ovcsas", category: "official_signatory", label: "ARLEEN B. UY, MPA", value: "OVCSAS", description: "Vice Chancellor for Student Affairs and Services", order: 2, isActive: true, isSystemProtected: true, metadata: { slot: "OVCSAS", slotLabel: "OVCSAS", autoResolveRole: "ROLE_OVCSAS" } },
+      { id: "opt_sig_vcaf", category: "official_signatory", label: "RHODA D. PERPETUA, CPA", value: "VCAF", description: "Vice Chancellor for Administration and Finance", order: 3, isActive: true, isSystemProtected: true, metadata: { slot: "VCAF", slotLabel: "VCAF (Funds Clearance)" } },
+      { id: "opt_sig_chancellor", category: "official_signatory", label: "ELNOR C. ROA, PhD", value: "CHANCELLOR", description: "Chancellor", order: 4, isActive: true, isSystemProtected: true, metadata: { slot: "CHANCELLOR", slotLabel: "University Chancellor" } },
+      { id: "opt_sig_me_dad", category: "official_signatory", label: "RAFAEL J. VICENTE", value: "ME_DAD", description: "Monitoring and Evaluation Personnel", order: 5, isActive: true, isSystemProtected: true, metadata: { slot: "ME_DAD", slotLabel: "M&E Personnel (DAD)" } },
+      { id: "opt_sig_me_acrpt", category: "official_signatory", label: "Claire Joy Mariquit", value: "ME_ACRPT", description: "Monitoring and Evaluation Personnel", order: 6, isActive: true, isSystemProtected: true, metadata: { slot: "ME_ACRPT", slotLabel: "M&E Personnel (ACRPT)" } },
+      // Organization Accreditation Requirements Checklist
+      { id: "opt_acc_1", category: "accreditation_requirement", label: "Amendments to the constitution and by-laws (CBL) - if there's any", value: "Amendments to the constitution and by-laws (CBL) - if there's any", order: 1, isActive: true, isSystemProtected: false },
+      { id: "opt_acc_2", category: "accreditation_requirement", label: "Revision of vision-mission statement (if there's any)", value: "Revision of vision-mission statement (if there's any)", order: 2, isActive: true, isSystemProtected: false },
+      { id: "opt_acc_3", category: "accreditation_requirement", label: "List of current members", value: "List of current members", order: 3, isActive: true, isSystemProtected: false },
+      { id: "opt_acc_4", category: "accreditation_requirement", label: "Plan of activities & projects with budgetary requirement for the current school year", value: "Plan of activities & projects with budgetary requirement for the current school year", order: 4, isActive: true, isSystemProtected: false },
+      { id: "opt_acc_5", category: "accreditation_requirement", label: "Financial statement of previous semester and photocopy of bankbook", value: "Financial statement of previous semester and photocopy of bankbook", order: 5, isActive: true, isSystemProtected: false },
+      { id: "opt_acc_6", category: "accreditation_requirement", label: "Accomplishment report of the previous school year", value: "Accomplishment report of the previous school year", order: 6, isActive: true, isSystemProtected: false },
+      // Preset Deferral / Review Remarks
+      { id: "opt_def_1", category: "defer_reason", label: "Deferred for revision of the proposed budget and supporting itemized quotations.", value: "Deferred for revision of the proposed budget and supporting itemized quotations.", order: 1, isActive: true, isSystemProtected: false },
+      { id: "opt_def_2", category: "defer_reason", label: "Deferred for schedule adjustment due to conflict with university examination schedule.", value: "Deferred for schedule adjustment due to conflict with university examination schedule.", order: 2, isActive: true, isSystemProtected: false },
+      { id: "opt_def_3", category: "defer_reason", label: "Deferred for attachment of Campus Facilities Office venue reservation confirmation.", value: "Deferred for attachment of Campus Facilities Office venue reservation confirmation.", order: 3, isActive: true, isSystemProtected: false },
+      { id: "opt_def_4", category: "defer_reason", label: "Deferred for clarification and specific alignment of student learning indicators.", value: "Deferred for clarification and specific alignment of student learning indicators.", order: 4, isActive: true, isSystemProtected: false },
+      // Officer & Office Position Roles (editable per organization/office scope)
+      { id: "opt_role_1", category: "officer_role", label: "President", value: "President", description: "Student Organization", order: 1, isActive: true, isSystemProtected: false, metadata: { scopes: ["college_org", "central_org"] } },
+      { id: "opt_role_2", category: "officer_role", label: "Vice-President", value: "Vice-President", description: "Central Student Organization", order: 2, isActive: true, isSystemProtected: false, metadata: { scopes: ["central_org"] } },
+      { id: "opt_role_3", category: "officer_role", label: "Governor", value: "Governor", description: "College Student Organization", order: 3, isActive: true, isSystemProtected: false, metadata: { scopes: ["college_org"] } },
+      { id: "opt_role_4", category: "officer_role", label: "Vice-Governor", value: "Vice-Governor", description: "College Student Organization", order: 4, isActive: true, isSystemProtected: false, metadata: { scopes: ["college_org"] } },
+      { id: "opt_role_5", category: "officer_role", label: "General Secretary", value: "General Secretary", description: "Central Student Organization", order: 5, isActive: true, isSystemProtected: false, metadata: { scopes: ["central_org"] } },
+      { id: "opt_role_6", category: "officer_role", label: "Executive Secretary", value: "Executive Secretary", description: "Central Student Organization", order: 6, isActive: true, isSystemProtected: false, metadata: { scopes: ["central_org"] } },
+      { id: "opt_role_7", category: "officer_role", label: "Secretary", value: "Secretary", description: "Student Organization", order: 7, isActive: true, isSystemProtected: false, metadata: { scopes: ["college_org", "central_org"] } },
+      { id: "opt_role_8", category: "officer_role", label: "Treasurer", value: "Treasurer", description: "Student Organization", order: 8, isActive: true, isSystemProtected: false, metadata: { scopes: ["college_org", "central_org"] } },
+      { id: "opt_role_9", category: "officer_role", label: "Auditor", value: "Auditor", description: "Student Organization", order: 9, isActive: true, isSystemProtected: false, metadata: { scopes: ["college_org", "central_org"] } },
+      { id: "opt_role_10", category: "officer_role", label: "Mayor", value: "Mayor", description: "College Student Organization", order: 10, isActive: true, isSystemProtected: false, metadata: { scopes: ["college_org"] } },
+      { id: "opt_role_11", category: "officer_role", label: "Vice-Mayor", value: "Vice-Mayor", description: "College Student Organization", order: 11, isActive: true, isSystemProtected: false, metadata: { scopes: ["college_org"] } },
+      { id: "opt_role_12", category: "officer_role", label: "CBIT Senator", value: "CBIT Senator", description: "Supreme Student Council", order: 12, isActive: true, isSystemProtected: false, metadata: { scopes: ["central_org"] } },
+      { id: "opt_role_13", category: "officer_role", label: "Adviser", value: "Adviser", description: "Faculty Organization Adviser", order: 13, isActive: true, isSystemProtected: true, metadata: { scopes: ["college_org", "central_org"] } },
+      { id: "opt_role_14", category: "officer_role", label: "Director for Student Development", value: "Director for Student Development", description: "OSD Office", order: 14, isActive: true, isSystemProtected: true, metadata: { scopes: ["osd"] } },
+      { id: "opt_role_15", category: "officer_role", label: "Vice Chancellor for Student Affairs and Services", value: "Vice Chancellor for Student Affairs and Services", description: "OVCSAS Office", order: 15, isActive: true, isSystemProtected: true, metadata: { scopes: ["ovcsas"] } },
+      { id: "opt_role_16", category: "officer_role", label: "Staff", value: "Staff", description: "Administrative Office Staff", order: 16, isActive: true, isSystemProtected: false, metadata: { scopes: ["osd", "ovcsas"] } },
+      // Sustainable Development Goals (SDGs)
+      { id: "opt_sdg_1", category: "sdg", label: "SDG 1 - No Poverty", value: "SDG 1 - No Poverty", order: 1, isActive: true, isSystemProtected: false },
+      { id: "opt_sdg_2", category: "sdg", label: "SDG 2 - Zero Hunger", value: "SDG 2 - Zero Hunger", order: 2, isActive: true, isSystemProtected: false },
+      { id: "opt_sdg_3", category: "sdg", label: "SDG 3 - Good Health and Well-being", value: "SDG 3 - Good Health and Well-being", order: 3, isActive: true, isSystemProtected: false },
+      { id: "opt_sdg_4", category: "sdg", label: "SDG 4 - Quality Education", value: "SDG 4 - Quality Education", order: 4, isActive: true, isSystemProtected: false },
+      { id: "opt_sdg_5", category: "sdg", label: "SDG 5 - Gender Equality", value: "SDG 5 - Gender Equality", order: 5, isActive: true, isSystemProtected: false },
+      { id: "opt_sdg_6", category: "sdg", label: "SDG 6 - Clean Water and Sanitation", value: "SDG 6 - Clean Water and Sanitation", order: 6, isActive: true, isSystemProtected: false },
+      { id: "opt_sdg_7", category: "sdg", label: "SDG 7 - Affordable and Clean Energy", value: "SDG 7 - Affordable and Clean Energy", order: 7, isActive: true, isSystemProtected: false },
+      { id: "opt_sdg_8", category: "sdg", label: "SDG 8 - Decent Work and Economic Growth", value: "SDG 8 - Decent Work and Economic Growth", order: 8, isActive: true, isSystemProtected: false },
+      { id: "opt_sdg_9", category: "sdg", label: "SDG 9 - Industry, Innovation and Infrastructure", value: "SDG 9 - Industry, Innovation and Infrastructure", order: 9, isActive: true, isSystemProtected: false },
+      { id: "opt_sdg_10", category: "sdg", label: "SDG 10 - Reduced Inequalities", value: "SDG 10 - Reduced Inequalities", order: 10, isActive: true, isSystemProtected: false },
+      { id: "opt_sdg_11", category: "sdg", label: "SDG 11 - Sustainable Cities and Communities", value: "SDG 11 - Sustainable Cities and Communities", order: 11, isActive: true, isSystemProtected: false },
+      { id: "opt_sdg_12", category: "sdg", label: "SDG 12 - Responsible Consumption and Production", value: "SDG 12 - Responsible Consumption and Production", order: 12, isActive: true, isSystemProtected: false },
+      { id: "opt_sdg_13", category: "sdg", label: "SDG 13 - Climate Action", value: "SDG 13 - Climate Action", order: 13, isActive: true, isSystemProtected: false },
+      { id: "opt_sdg_14", category: "sdg", label: "SDG 14 - Life Below Water", value: "SDG 14 - Life Below Water", order: 14, isActive: true, isSystemProtected: false },
+      { id: "opt_sdg_15", category: "sdg", label: "SDG 15 - Life on Land", value: "SDG 15 - Life on Land", order: 15, isActive: true, isSystemProtected: false },
+      { id: "opt_sdg_16", category: "sdg", label: "SDG 16 - Peace, Justice and Strong Institutions", value: "SDG 16 - Peace, Justice and Strong Institutions", order: 16, isActive: true, isSystemProtected: false },
+      { id: "opt_sdg_17", category: "sdg", label: "SDG 17 - Partnerships for the Goals", value: "SDG 17 - Partnerships for the Goals", order: 17, isActive: true, isSystemProtected: false },
+      // System Settings & Document Branding (Managed in Options Manager -> System Settings & Branding)
+      { id: "opt_set_campus_code", category: "system_setting", label: "campus_code", value: "MSUN", description: "Institutional prefix used in DAD & ACRPT control numbers (e.g., MSUN-CBIT-DAD-...)", order: 1, isActive: true, isSystemProtected: true },
+      { id: "opt_set_org_reg_prefix", category: "system_setting", label: "org_reg_prefix", value: "MSUN-SO", description: "Registration prefix for student organizations (e.g., MSUN-SO-2026-001)", order: 2, isActive: true, isSystemProtected: true },
+      { id: "opt_set_email_domain", category: "system_setting", label: "email_domain", value: "msunaawan.edu.ph", description: "Institutional email domain for auto-generated accounts and documents", order: 3, isActive: true, isSystemProtected: true },
+      { id: "opt_set_doc_header", category: "system_setting", label: "document_header_url", value: "/msun-header.png", description: "Official document letterhead header image for DAD, ACRPT, and PDF/DOCX exports", order: 4, isActive: true, isSystemProtected: true },
+      { id: "opt_set_doc_footer", category: "system_setting", label: "document_footer_url", value: "/msun-footer.png", description: "Official document letterhead footer image for DAD, ACRPT, and PDF/DOCX exports", order: 5, isActive: true, isSystemProtected: true }
     ];
   }
 });
@@ -1744,83 +2205,6 @@ var init_database = __esm({
     };
     sharedPool = null;
     sharedPoolSig = "";
-  }
-});
-
-// src/utils/passwordValidation.ts
-function getPasswordRequirementChecks(password) {
-  const safe = typeof password === "string" ? password : "";
-  return {
-    minLength: safe.length >= 8 && safe.length <= 128,
-    upperAndLower: /[A-Z]/.test(safe) && /[a-z]/.test(safe),
-    hasNumber: /[0-9]/.test(safe),
-    hasSpecial: /[^A-Za-z0-9\s]/.test(safe)
-  };
-}
-function validateStrongPasswordRequirements(password) {
-  const emptyChecks = {
-    minLength: false,
-    upperAndLower: false,
-    hasNumber: false,
-    hasSpecial: false
-  };
-  if (typeof password !== "string" || password.length === 0) {
-    return { valid: false, message: "Password is required.", checks: emptyChecks };
-  }
-  if (password.trim().length === 0) {
-    return {
-      valid: false,
-      message: "Password cannot consist solely of whitespace.",
-      checks: emptyChecks
-    };
-  }
-  if (password !== password.trim()) {
-    return {
-      valid: false,
-      message: "Password cannot start or end with spaces.",
-      checks: getPasswordRequirementChecks(password)
-    };
-  }
-  const checks = getPasswordRequirementChecks(password);
-  if (password.length > 128) {
-    return {
-      valid: false,
-      message: "Password must not exceed 128 characters.",
-      checks
-    };
-  }
-  if (!checks.minLength) {
-    return {
-      valid: false,
-      message: "Password must be at least 8 characters long.",
-      checks
-    };
-  }
-  if (!checks.upperAndLower) {
-    return {
-      valid: false,
-      message: "Password must contain both uppercase and lowercase letters.",
-      checks
-    };
-  }
-  if (!checks.hasNumber) {
-    return {
-      valid: false,
-      message: "Password must contain at least one number.",
-      checks
-    };
-  }
-  if (!checks.hasSpecial) {
-    return {
-      valid: false,
-      message: "Password must contain at least one special character.",
-      checks
-    };
-  }
-  return { valid: true, checks };
-}
-var init_passwordValidation = __esm({
-  "src/utils/passwordValidation.ts"() {
   }
 });
 
@@ -7801,16 +8185,20 @@ var OrganizationRepository = class {
           const attachments = hasDbAttachments ? row.attachments : existing.attachments || [];
           const memberCount = Array.isArray(membersList) ? membersList.length : Number(row.memberCount ?? existing.memberCount ?? 0);
           const attachmentCount = Array.isArray(attachments) ? attachments.length : Number(row.attachmentCount ?? existing.attachmentCount ?? 0);
+          const resolvedType = String(row.type || existing.type || existing.organizationType || "").trim().toUpperCase() === "CENTRAL" ? "CENTRAL" : String(row.type || existing.type || existing.organizationType || "").trim().toUpperCase() === "COLLEGE" ? "COLLEGE" : ["SSC", "KAABAG", "SENSSO", "SENSO"].includes(String(row.id || row.acronym || "").trim().toUpperCase()) ? "CENTRAL" : "COLLEGE";
+          const currentYear = (/* @__PURE__ */ new Date()).getFullYear();
           this.orgs.set(row.id, {
             ...existing,
             ...row,
             id: row.id || existing.id,
             name: row.name || existing.name,
             acronym: existing.acronym || row.acronym,
+            type: resolvedType,
+            organizationType: resolvedType,
             nature: row.nature || existing.nature || "Academic & Student Governance",
             status: row.status || existing.status || "Active",
-            registeredNumber: row.registeredNumber || existing.registeredNumber || "MSUN-SO-2026",
-            dateOfApplication: row.dateOfApplication || existing.dateOfApplication || "2026-01-10",
+            registeredNumber: row.registeredNumber || existing.registeredNumber || `MSUN-SO-${currentYear}`,
+            dateOfApplication: row.dateOfApplication || existing.dateOfApplication || `${currentYear}-01-10`,
             memberCount,
             attachmentCount,
             color: row.color || existing.color || "blue",
@@ -7850,8 +8238,12 @@ var OrganizationRepository = class {
   async save(org) {
     const membersList = Array.isArray(org.membersList) ? org.membersList : [];
     const attachments = Array.isArray(org.attachments) ? org.attachments : [];
+    const resolvedOrgType = String(org.type || org.organizationType || "").trim().toUpperCase() === "CENTRAL" ? "CENTRAL" : String(org.type || org.organizationType || "").trim().toUpperCase() === "COLLEGE" ? "COLLEGE" : ["SSC", "KAABAG", "SENSSO", "SENSO"].includes(String(org.id || org.acronym || "").trim().toUpperCase()) ? "CENTRAL" : "COLLEGE";
+    const todayDate = (/* @__PURE__ */ new Date()).toISOString().split("T")[0];
     const normalized = {
       ...org,
+      type: resolvedOrgType,
+      organizationType: resolvedOrgType,
       membersList,
       attachments,
       memberCount: Array.isArray(org.membersList) ? membersList.length : Math.max(0, Number(org.memberCount ?? 0)),
@@ -7861,22 +8253,23 @@ var OrganizationRepository = class {
     this.orgs.set(normalized.id, { ...normalized });
     const sql = `
       INSERT INTO apmams.organizations (
-        organization_name, acronym, org_code, description, president, email, registered_number, logo_url, sub_orgs,
+        organization_name, acronym, org_code, org_type, description, president, email, registered_number, logo_url, sub_orgs,
         nature, status, date_of_application, member_count, attachment_count, color, faculty_adviser, office_location,
         objectives, members_list, attachments
       ) VALUES (
         ${sqlEscape(normalized.name)},
         ${sqlEscape(normalized.id || normalized.acronym)},
         ${sqlEscape(normalized.id || normalized.acronym)},
+        ${sqlEscape(resolvedOrgType)},
         ${sqlEscape(normalized.description || "")},
         ${sqlEscape(normalized.president || "")},
-        ${sqlEscape(normalized.email || `${(normalized.id || "org").toLowerCase()}@msun.edu.ph`)},
+        ${sqlEscape(normalized.email || `${(normalized.id || "org").toLowerCase()}@msunaawan.edu.ph`)},
         ${sqlEscape(normalized.registeredNumber || "")},
         ${sqlEscape(normalized.logo || "")},
         ${sqlEscape(normalized.subOrgs || [])},
         ${sqlEscape(normalized.nature || "Academic & Student Governance")},
         ${sqlEscape(normalized.status || "Active")},
-        ${sqlEscape(normalized.dateOfApplication || "2026-01-10")},
+        ${sqlEscape(normalized.dateOfApplication || todayDate)},
         ${normalized.memberCount},
         ${normalized.attachmentCount},
         ${sqlEscape(normalized.color || "blue")},
@@ -7888,6 +8281,7 @@ var OrganizationRepository = class {
       )
       ON CONFLICT (acronym) DO UPDATE SET
         organization_name = EXCLUDED.organization_name,
+        org_type = EXCLUDED.org_type,
         description = EXCLUDED.description,
         president = EXCLUDED.president,
         email = EXCLUDED.email,
@@ -8441,11 +8835,31 @@ var OptionRepository = class {
         }
         this.isLoaded = true;
         console.log(`[OptionRepository] Loaded ${this.options.size} dropdown options from PostgreSQL.`);
-        const hasWeekCategory = rows.some((r) => r.category === "timeframe_week");
-        if (!hasWeekCategory) {
-          const weekSeeds = INITIAL_DROPDOWN_OPTIONS.filter((o) => o.category === "timeframe_week");
-          await this.persistSeedsToDb(weekSeeds);
-          for (const seed of weekSeeds) {
+        const requiredCategories = [
+          "timeframe_week",
+          "official_signatory",
+          "accreditation_requirement",
+          "defer_reason",
+          "officer_role",
+          "sdg",
+          "system_setting"
+        ];
+        const existingCategories = new Set(rows.map((r) => String(r.category || "")));
+        const missingSeeds = [];
+        for (const cat of requiredCategories) {
+          if (!existingCategories.has(cat)) {
+            missingSeeds.push(...INITIAL_DROPDOWN_OPTIONS.filter((o) => o.category === cat));
+          }
+        }
+        const existingIds = new Set(rows.map((r) => String(r.id || "")));
+        for (const seed of INITIAL_DROPDOWN_OPTIONS.filter((o) => o.category === "system_setting" || o.category === "official_signatory")) {
+          if (!existingIds.has(seed.id) && !missingSeeds.some((m) => m.id === seed.id)) {
+            missingSeeds.push(seed);
+          }
+        }
+        if (missingSeeds.length > 0) {
+          await this.persistSeedsToDb(missingSeeds);
+          for (const seed of missingSeeds) {
             if (!this.options.has(seed.id)) {
               this.options.set(seed.id, { ...seed });
             }
@@ -10163,68 +10577,7 @@ import { Router as Router8 } from "express";
 
 // backend/repositories/TemplateRepository.ts
 init_initialData();
-
-// src/utils/templateValidation.ts
-var TEMPLATE_NAME_MIN_LENGTH = 3;
-var TEMPLATE_NAME_MAX_LENGTH = 120;
-function normalizeTemplateName(name) {
-  return String(name || "").trim().replace(/\s+/g, " ");
-}
-function validateTemplateName(rawName, existingTemplates, excludeTemplateId) {
-  const normalizedName = normalizeTemplateName(rawName);
-  if (!normalizedName) {
-    return { valid: false, normalizedName, error: "Template Name is required." };
-  }
-  if (normalizedName.length < TEMPLATE_NAME_MIN_LENGTH) {
-    return {
-      valid: false,
-      normalizedName,
-      error: `Template Name must be at least ${TEMPLATE_NAME_MIN_LENGTH} characters.`
-    };
-  }
-  if (normalizedName.length > TEMPLATE_NAME_MAX_LENGTH) {
-    return {
-      valid: false,
-      normalizedName,
-      error: `Template Name must be ${TEMPLATE_NAME_MAX_LENGTH} characters or fewer.`
-    };
-  }
-  const targetKey = normalizedName.toLowerCase();
-  const conflict = existingTemplates.find((t) => {
-    if (excludeTemplateId && t.id === excludeTemplateId) return false;
-    return normalizeTemplateName(t.name).toLowerCase() === targetKey;
-  });
-  if (conflict) {
-    return {
-      valid: false,
-      normalizedName,
-      error: `A template named "${conflict.name}" already exists. Please use a distinct name.`
-    };
-  }
-  return { valid: true, normalizedName };
-}
-function generateUniqueTemplateCopyName(sourceName, existingTemplates) {
-  const cleanSource = normalizeTemplateName(sourceName) || "Template";
-  const baseCopy = cleanSource.toLowerCase().startsWith("copy of ") ? cleanSource.replace(/\s+\(\d+\)$/, "") : `Copy of ${cleanSource}`;
-  const existingKeys = new Set(
-    existingTemplates.map((t) => normalizeTemplateName(t.name).toLowerCase())
-  );
-  if (!existingKeys.has(baseCopy.toLowerCase())) {
-    return baseCopy.slice(0, TEMPLATE_NAME_MAX_LENGTH);
-  }
-  let counter = 2;
-  while (counter < 1e3) {
-    const suffix = ` (${counter})`;
-    const candidate = `${baseCopy.slice(0, TEMPLATE_NAME_MAX_LENGTH - suffix.length)}${suffix}`;
-    if (!existingKeys.has(candidate.toLowerCase())) {
-      return candidate;
-    }
-    counter += 1;
-  }
-  return `${baseCopy.slice(0, TEMPLATE_NAME_MAX_LENGTH - 8)} (${Date.now().toString(36)})`;
-}
-
-// backend/repositories/TemplateRepository.ts
+init_templateValidation();
 init_database();
 var TemplateRepository = class {
   constructor() {
@@ -10304,7 +10657,12 @@ var TemplateRepository = class {
     }
   }
   findAll() {
-    return Array.from(this.templates.values());
+    return Array.from(this.templates.values()).sort((a, b) => {
+      if (Boolean(a.isDefault) !== Boolean(b.isDefault)) {
+        return a.isDefault ? -1 : 1;
+      }
+      return (a.createdAt || "").localeCompare(b.createdAt || "");
+    });
   }
   findById(id) {
     return this.templates.get(id);
@@ -10415,11 +10773,53 @@ var TemplateRepository = class {
     };
     return this.save(published);
   }
+  async setDefault(id) {
+    const existing = this.templates.get(id);
+    if (!existing) return null;
+    const previousSnapshot = /* @__PURE__ */ new Map();
+    for (const [k, v] of this.templates.entries()) {
+      previousSnapshot.set(k, { ...v });
+    }
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    for (const [k, v] of this.templates.entries()) {
+      if (k === id) {
+        this.templates.set(k, {
+          ...v,
+          isDefault: true,
+          status: "Published",
+          updatedAt: now
+        });
+      } else if (v.isDefault) {
+        this.templates.set(k, {
+          ...v,
+          isDefault: false,
+          updatedAt: now
+        });
+      }
+    }
+    const sql = `
+      UPDATE apmams.action_plan_templates
+      SET is_default = CASE WHEN id = ${sqlEscape(id)} THEN TRUE ELSE FALSE END,
+          status = CASE WHEN id = ${sqlEscape(id)} THEN 'Published' ELSE status END,
+          updated_at = NOW();
+    `;
+    try {
+      await executeRawSql(sql);
+    } catch (err) {
+      this.templates = previousSnapshot;
+      console.error("[TemplateRepository] DB setDefault failed:", err.message);
+      throw err;
+    }
+    return this.templates.get(id) || null;
+  }
   async delete(id) {
     const existing = this.templates.get(id);
     if (!existing) return false;
-    if (existing.isDefault || id === "TEMPLATE-MSUN-DEFAULT") {
-      throw new Error("Cannot delete default system template");
+    if (existing.isDefault) {
+      throw new Error("Cannot delete the active default system template. Set another template as default first.");
+    }
+    if (this.templates.size <= 1) {
+      throw new Error("Cannot delete the last remaining action plan template.");
     }
     this.templates.delete(id);
     const sql = `DELETE FROM apmams.action_plan_templates WHERE id = ${sqlEscape(id)}`;
@@ -10642,6 +11042,43 @@ templateController.post("/:id/publish", requireAdmin, async (req, res) => {
       status: 500,
       success: false,
       message: err.message || "Failed to publish template"
+    });
+  }
+});
+templateController.post("/:id/set-default", requireAdmin, async (req, res) => {
+  if (rejectImpersonationAttempt(req, res)) return;
+  try {
+    const updated = await templateRepository.setDefault(req.params.id);
+    if (!updated) {
+      return res.status(404).json({
+        timestamp: (/* @__PURE__ */ new Date()).toISOString(),
+        status: 404,
+        success: false,
+        message: `Template with ID "${req.params.id}" not found`
+      });
+    }
+    recordAuditLog({
+      actor: req.authUser,
+      action: "TEMPLATE_SET_DEFAULT",
+      entityType: "template",
+      entityId: updated.id,
+      details: { name: updated.name, version: updated.version },
+      ipAddress: req.ip
+    });
+    return res.status(200).json({
+      timestamp: (/* @__PURE__ */ new Date()).toISOString(),
+      status: 200,
+      success: true,
+      message: `Template "${updated.name}" is now the active default system template`,
+      data: updated,
+      templates: templateRepository.findAll()
+    });
+  } catch (err) {
+    return res.status(500).json({
+      timestamp: (/* @__PURE__ */ new Date()).toISOString(),
+      status: 500,
+      success: false,
+      message: err.message || "Failed to set default template"
     });
   }
 });

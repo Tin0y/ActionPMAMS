@@ -41,7 +41,7 @@ import OrganizationProfileModal from './OrganizationProfileModal.vue';
 import AttachmentPreviewModal from './AttachmentPreviewModal.vue';
 import { runWithActionLoading } from '../services/actionLoading';
 import { confirmDiscardIfDirty, takeFormSnapshot } from '../services/unsavedGuard';
-import { getOptionLabelsByCategory, syncOptionsWithBackend } from '../services/optionsService';
+import { getOptionLabelsByCategory, syncOptionsWithBackend, getEmailDomain, getOrgRegPrefix } from '../services/optionsService';
 import QuickAddOptionButton from './QuickAddOptionButton.vue';
 import { saveOrganizationToDb, subscribeToOrganizations, notifyOrganizationsUpdated, type Unsubscribe } from '../services/db';
 import { uploadStoredFile, deleteStoredFile, isImageAttachment } from '../services/fileService';
@@ -586,8 +586,8 @@ const handleFileUpload = async (event: Event) => {
   target.value = '';
 };
 
-// Mandatory Institutional Information Notes Requirements
-const REQUIRED_ATTACHMENTS = [
+// Mandatory Institutional Information Notes Requirements (backed by Options Manager)
+const DEFAULT_REQUIRED_ATTACHMENTS = [
   "Amendments to the constitution and by-laws (CBL) - if there's any",
   "Revision of vision-mission statement (if there's any)",
   "List of current members",
@@ -595,6 +595,13 @@ const REQUIRED_ATTACHMENTS = [
   "Financial statement of previous semester and photocopy of bankbook",
   "Accomplishment report of the previous school year"
 ];
+const dynamicAccreditationReqs = getOptionLabelsByCategory('accreditation_requirement');
+const REQUIRED_ATTACHMENTS = computed(() =>
+  dynamicAccreditationReqs.value.length > 0 ? dynamicAccreditationReqs.value : DEFAULT_REQUIRED_ATTACHMENTS
+);
+const institutionEmailDomain = computed(() => getEmailDomain());
+const orgRegPrefix = computed(() => getOrgRegPrefix());
+const currentYearNumber = new Date().getFullYear();
 
 const openProfileModal = (org: StudentOrganization) => {
   selectedProfileOrg.value = org;
@@ -631,8 +638,19 @@ const openManageModal = (org: StudentOrganization) => {
   manageOrgErrors.value = {};
   const clone = JSON.parse(JSON.stringify(org)) as StudentOrganization;
   if (!clone.dateOfApplication) {
-    clone.dateOfApplication = '2026-01-10';
+    clone.dateOfApplication = new Date().toISOString().split('T')[0];
   }
+  const existingType = String(clone.type || clone.organizationType || '').trim().toUpperCase();
+  const inferredType: 'COLLEGE' | 'CENTRAL' =
+    existingType === 'CENTRAL'
+      ? 'CENTRAL'
+      : existingType === 'COLLEGE'
+        ? 'COLLEGE'
+        : (['SSC', 'KAABAG', 'SENSSO', 'SENSO'].includes((clone.id || clone.acronym || '').trim().toUpperCase())
+          ? 'CENTRAL'
+          : 'COLLEGE');
+  clone.type = inferredType;
+  clone.organizationType = inferredType;
   if (!clone.objectives || clone.objectives.length === 0) {
     clone.objectives = [
       `Represent and safeguard the welfare, academic interests, and student governance of all member students in ${clone.name}.`,
@@ -1008,6 +1026,7 @@ const handleCreateOrgLogoUpload = async (e: Event) => {
 const createOrgForm = ref<{
   name: string;
   acronym: string;
+  type: 'COLLEGE' | 'CENTRAL';
   logo: string;
   registeredNumber: string;
   dateOfApplication: string;
@@ -1021,6 +1040,7 @@ const createOrgForm = ref<{
 }>({
   name: '',
   acronym: '',
+  type: 'COLLEGE',
   logo: '',
   registeredNumber: '',
   dateOfApplication: new Date().toISOString().split('T')[0],
@@ -1042,12 +1062,14 @@ const openCreateModal = () => {
   createOrgErrors.value = {};
   const nextSeq = organizationsList.value.length + 1;
   const seqPadded = nextSeq < 10 ? `00${nextSeq}` : (nextSeq < 100 ? `0${nextSeq}` : `${nextSeq}`);
+  const yr = new Date().getFullYear();
 
   createOrgForm.value = {
     name: '',
     acronym: '',
+    type: 'COLLEGE',
     logo: '',
-    registeredNumber: `MSUN-SO-2026-${seqPadded}`,
+    registeredNumber: `${getOrgRegPrefix()}-${yr}-${seqPadded}`,
     dateOfApplication: new Date().toISOString().split('T')[0],
     nature: 'Academic & Student Governance',
     subOrgs: [],
@@ -1270,6 +1292,8 @@ const handleSaveNewOrg = async () => {
     id: acronym,
     name: rawName,
     acronym,
+    type: createOrgForm.value.type,
+    organizationType: createOrgForm.value.type,
     nature: createOrgForm.value.nature.trim() || 'Academic Student Organization',
     status: 'Active',
     registeredNumber: createOrgForm.value.registeredNumber.trim(),
@@ -1427,7 +1451,7 @@ const handleSaveNewOrg = async () => {
           <!-- Standalone Registered Number Container -->
           <div class="p-3 bg-slate-100/80 rounded-xl border border-slate-200/90 flex items-center justify-between my-2.5">
             <span class="text-xs font-bold text-slate-500 uppercase tracking-wider">Registered No.</span>
-            <span class="font-extrabold text-xs sm:text-sm text-slate-900">{{ org.registeredNumber || 'MSUN-SO-2026' }}</span>
+            <span class="font-extrabold text-xs sm:text-sm text-slate-900">{{ org.registeredNumber || `${orgRegPrefix}-${currentYearNumber}` }}</span>
           </div>
 
           <!-- Sub-Organizations Chips (only shown when sub-orgs are registered) -->
@@ -1711,7 +1735,25 @@ const handleSaveNewOrg = async () => {
                     @change="delete manageOrgErrors.dateOfApplication"
                   />
                 </div>
-                <p v-if="manageOrgErrors.dateOfApplication" class="text-[10px] text-rose-500 mt-1 font-semibold">{{ manageOrgErrors.dateOfApplication }}</p>
+                  <p v-if="manageOrgErrors.dateOfApplication" class="text-[10px] text-rose-500 mt-1 font-semibold">{{ manageOrgErrors.dateOfApplication }}</p>
+              </div>
+
+              <!-- Organization Classification (College vs Central) -->
+              <div>
+                <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                  Organization Classification <span class="text-rose-500">*</span>
+                </label>
+                <select
+                  v-model="managingOrg.type"
+                  @change="managingOrg && (managingOrg.organizationType = managingOrg.type)"
+                  class="w-full px-3.5 py-2 text-xs sm:text-sm font-semibold border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-900 bg-white shadow-2xs cursor-pointer"
+                >
+                  <option value="COLLEGE">College-Based Organization (Includes College Dean Approval)</option>
+                  <option value="CENTRAL">Central / University-Wide Organization (Non-College)</option>
+                </select>
+                <p class="text-[10px] text-slate-500 mt-1">
+                  Controls whether activities route through a College Dean and generates Dean roles dynamically.
+                </p>
               </div>
 
               <!-- Nature of Organization -->
@@ -1877,7 +1919,7 @@ const handleSaveNewOrg = async () => {
                   </span>
                 </div>
                 <p class="text-xs text-slate-500 mt-0.5">
-                  First Name, Last Name, Contact Numbers, and auto-generated @msunaawan.edu.ph Email Address of officers and members.
+                  First Name, Last Name, Contact Numbers, and auto-generated @{{ institutionEmailDomain }} Email Address of officers and members.
                 </p>
               </div>
 
@@ -2023,8 +2065,8 @@ const handleSaveNewOrg = async () => {
                           readonly
                           type="email"
                           maxlength="150"
-                          placeholder="firstname.lastname@msunaawan.edu.ph"
-                          title="Automatically generated @msunaawan.edu.ph email from First Name and Last Name"
+                          :placeholder="`firstname.lastname@${institutionEmailDomain}`"
+                          :title="`Automatically generated @${institutionEmailDomain} email from First Name and Last Name`"
                           class="w-full px-2.5 py-1.5 text-xs font-mono border rounded-lg bg-slate-100/80 text-slate-700 select-all cursor-default focus:outline-none"
                           :class="manageOrgErrors[`memberEmail_${idx}`] ? 'border-rose-500 bg-rose-50/30' : 'border-slate-200'"
                         />
@@ -2392,6 +2434,23 @@ const handleSaveNewOrg = async () => {
                 <p v-if="createOrgErrors.dateOfApplication" class="text-[10px] text-rose-500 mt-1 font-semibold">{{ createOrgErrors.dateOfApplication }}</p>
               </div>
 
+              <!-- Organization Classification (College vs Central) -->
+              <div class="md:col-span-6">
+                <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                  Organization Classification <span class="text-rose-500">*</span>
+                </label>
+                <select
+                  v-model="createOrgForm.type"
+                  class="w-full px-3.5 py-2.5 text-xs font-semibold border border-slate-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-blue-900 cursor-pointer"
+                >
+                  <option value="COLLEGE">College-Based Organization (Includes College Dean Approval)</option>
+                  <option value="CENTRAL">Central / University-Wide Organization (Non-College)</option>
+                </select>
+                <p class="text-[10px] text-slate-500 mt-1">
+                  College-based organizations route through their College Dean; central organizations (like SSC, KAABAG, SenSSo) route directly to OSD.
+                </p>
+              </div>
+
               <!-- Nature of Organization -->
               <div class="md:col-span-6">
                 <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5 flex items-center justify-between">
@@ -2547,7 +2606,7 @@ const handleSaveNewOrg = async () => {
                   3. Members (First Name, Last Name, Contact Numbers, Email Address)
                 </h4>
                 <p class="text-xs text-slate-500 mt-0.5">
-                  Provide member rosters with First Name, Last Name, Contact Numbers, and auto-generated @msunaawan.edu.ph Email Address.
+                  Provide member rosters with First Name, Last Name, Contact Numbers, and auto-generated @{{ institutionEmailDomain }} Email Address.
                 </p>
               </div>
 
@@ -2692,8 +2751,8 @@ const handleSaveNewOrg = async () => {
                           readonly
                           type="email"
                           maxlength="150"
-                          placeholder="firstname.lastname@msunaawan.edu.ph"
-                          title="Automatically generated @msunaawan.edu.ph email from First Name and Last Name"
+                          :placeholder="`firstname.lastname@${institutionEmailDomain}`"
+                          :title="`Automatically generated @${institutionEmailDomain} email from First Name and Last Name`"
                           class="w-full px-2.5 py-1.5 text-xs font-mono border rounded-lg bg-slate-100/80 text-slate-700 select-all cursor-default focus:outline-none"
                           :class="createOrgErrors[`memberEmail_${idx}`] ? 'border-rose-500 bg-rose-50/30' : 'border-slate-300'"
                         />

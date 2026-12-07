@@ -61,12 +61,33 @@ export class OptionRepository {
         this.isLoaded = true;
         console.log(`[OptionRepository] Loaded ${this.options.size} dropdown options from PostgreSQL.`);
 
-        // Ensure newly introduced system option categories (e.g. timeframe_week) exist when upgrading an existing DB
-        const hasWeekCategory = rows.some((r: any) => r.category === 'timeframe_week');
-        if (!hasWeekCategory) {
-          const weekSeeds = INITIAL_DROPDOWN_OPTIONS.filter(o => o.category === 'timeframe_week');
-          await this.persistSeedsToDb(weekSeeds);
-          for (const seed of weekSeeds) {
+        // Ensure newly introduced system option categories exist when upgrading an existing DB
+        const requiredCategories = [
+          'timeframe_week',
+          'official_signatory',
+          'accreditation_requirement',
+          'defer_reason',
+          'officer_role',
+          'sdg',
+          'system_setting'
+        ];
+        const existingCategories = new Set(rows.map((r: any) => String(r.category || '')));
+        const missingSeeds: SystemDropdownOption[] = [];
+        for (const cat of requiredCategories) {
+          if (!existingCategories.has(cat)) {
+            missingSeeds.push(...INITIAL_DROPDOWN_OPTIONS.filter(o => o.category === cat));
+          }
+        }
+        // Also ensure individual protected system_setting keys exist if partially seeded
+        const existingIds = new Set(rows.map((r: any) => String(r.id || '')));
+        for (const seed of INITIAL_DROPDOWN_OPTIONS.filter(o => o.category === 'system_setting' || o.category === 'official_signatory')) {
+          if (!existingIds.has(seed.id) && !missingSeeds.some(m => m.id === seed.id)) {
+            missingSeeds.push(seed);
+          }
+        }
+        if (missingSeeds.length > 0) {
+          await this.persistSeedsToDb(missingSeeds);
+          for (const seed of missingSeeds) {
             if (!this.options.has(seed.id)) {
               this.options.set(seed.id, { ...seed });
             }

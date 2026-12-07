@@ -38,6 +38,7 @@ import { isSameOrg, isMatchingFiscalYear, resolveActiveStudentOrganizations } fr
 import { apiService } from '../services/api';
 import { subscribeToOrganizations, type Unsubscribe } from '../services/db';
 import { notificationService } from '../services/notificationService';
+import { getOptionLabelsByCategory } from '../services/optionsService';
 import OrgBadge from './OrgBadge.vue';
 import DadDocumentModal from './DadDocumentModal.vue';
 import ActivityReviewModal from './ActivityReviewModal.vue';
@@ -304,12 +305,16 @@ const activityForDefer = ref<Activity | null>(null);
 const deferRemark = ref('');
 const selectedPresetReason = ref('');
 
-const presetReasons = [
-  'Deferred for revision of the proposed budget and supporting documents.',
-  'Deferred for revision of the event schedule and venue endorsement.',
-  'Deferred for alignment with academic calendar and examination dates.',
-  'Deferred for completion of student learning outcomes and objectives.'
+const dynamicDeferReasons = getOptionLabelsByCategory('defer_reason');
+const DEFAULT_DEFER_REASONS = [
+  'Deferred for revision of the proposed budget and supporting itemized quotations.',
+  'Deferred for schedule adjustment due to conflict with university examination schedule.',
+  'Deferred for attachment of Campus Facilities Office venue reservation confirmation.',
+  'Deferred for clarification and specific alignment of student learning indicators.'
 ];
+const presetReasons = computed(() =>
+  dynamicDeferReasons.value.length > 0 ? dynamicDeferReasons.value : DEFAULT_DEFER_REASONS
+);
 
 // Helper to determine if an activity is pending or under review (only if DAD has been submitted)
 const isPendingOrUnderReview = (status?: string, act?: Activity) => {
@@ -434,7 +439,7 @@ const handleApprove = (activity: Activity) => {
 const handleOpenDefer = (activity: Activity) => {
   activityForDefer.value = activity;
   deferRemark.value = '';
-  selectedPresetReason.value = presetReasons[0];
+  selectedPresetReason.value = presetReasons.value[0] || '';
   isDeferModalOpen.value = true;
 };
 

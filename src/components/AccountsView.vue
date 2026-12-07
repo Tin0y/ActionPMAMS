@@ -32,9 +32,11 @@ import {
 } from 'lucide-vue-next';
 import { ORGANIZATIONS, INITIAL_USER_ACCOUNTS } from '../data/initialData';
 import { isCustomAvatarUrl } from '../services/auth';
-import { systemOptions, syncOptionsWithBackend } from '../services/optionsService';
+import { systemOptions, syncOptionsWithBackend, getEmailDomain } from '../services/optionsService';
 import { confirmDiscardIfDirty, takeFormSnapshot } from '../services/unsavedGuard';
 import OrgSelectDropdown from './OrgSelectDropdown.vue';
+
+const institutionEmailDomain = computed(() => getEmailDomain());
 
 const formatAccountCreatedDate = (dateStr?: string, userEmail?: string): string => {
   if (dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr.trim())) return dateStr.trim();
@@ -1370,13 +1372,13 @@ const cancelDeactivateAccount = () => {
             <div>
               <div class="flex items-center justify-between mb-1.5">
                 <label class="block text-xs font-semibold text-slate-700">Institutional Email <span class="text-rose-500">*</span></label>
-                <span class="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.2 rounded">@msunaawan.edu.ph</span>
+                <span class="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.2 rounded">@{{ institutionEmailDomain }}</span>
               </div>
               <div class="relative">
                 <Mail class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   id="create-email"
-                  :value="createForm.email || 'firstname.lastname@msunaawan.edu.ph'"
+                  :value="createForm.email || `firstname.lastname@${institutionEmailDomain}`"
                   readonly
                   type="email"
                   placeholder="e.g. alchristian.molina@msunaawan.edu.ph"
@@ -1903,7 +1905,7 @@ const cancelDeactivateAccount = () => {
             <div>
               <div class="flex items-center justify-between mb-1.5">
                 <label class="block text-xs font-semibold text-slate-700">Email Address <span class="text-rose-500">*</span></label>
-                <span class="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.2 rounded">@msunaawan.edu.ph</span>
+                <span class="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.2 rounded">@{{ institutionEmailDomain }}</span>
               </div>
               <div class="relative">
                 <Mail class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />

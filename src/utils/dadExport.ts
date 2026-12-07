@@ -1,6 +1,7 @@
 import { Activity, ActivityDesignForm } from '../types';
 import { isCollegeOrg } from '../data/initialData';
-import { MSUN_HEADER_IMG, MSUN_FOOTER_IMG } from './msunHeaderFooter';
+import { getMsunHeaderUrl, getMsunFooterUrl } from './msunHeaderFooter';
+import { systemOptions } from '../services/optionsService';
 import { downloadHtmlDocumentAsPdf } from './htmlToPdfDownload';
 import {
   resolveDadPreparedBySignatory,
@@ -315,25 +316,31 @@ export function generateDadHtml(
     ];
   })();
 
-  const ALL_SDGS = [
-    'SDG 1- No Poverty',
-    'SDG 2- Zero Hunger',
-    'SDG 3- Good Health and Well-being',
-    'SDG 4- Quality Education',
-    'SDG 5- Gender Equality',
-    'SDG 6- Clean Water and Sanitation',
-    'SDG 7- Affordable and Clean Energy',
-    'SDG 8- Decent Work and Economic Growth',
-    'SDG 9- Industry, Innovation and Infrastructure',
-    'SDG 10- Reduced Inequalities',
-    'SDG 11- Sustainable Cities and Communities',
-    'SDG 12- Responsible Consumption and Production',
-    'SDG 13- Climate Action',
-    'SDG 14- Life Below Water',
-    'SDG 15- Life on Land',
-    'SDG 16- Peace, Justice and Strong Institutions',
-    'SDG 17- Partnerships for the Goals'
+  const DEFAULT_SDGS = [
+    'SDG 1 - No Poverty',
+    'SDG 2 - Zero Hunger',
+    'SDG 3 - Good Health and Well-being',
+    'SDG 4 - Quality Education',
+    'SDG 5 - Gender Equality',
+    'SDG 6 - Clean Water and Sanitation',
+    'SDG 7 - Affordable and Clean Energy',
+    'SDG 8 - Decent Work and Economic Growth',
+    'SDG 9 - Industry, Innovation and Infrastructure',
+    'SDG 10 - Reduced Inequalities',
+    'SDG 11 - Sustainable Cities and Communities',
+    'SDG 12 - Responsible Consumption and Production',
+    'SDG 13 - Climate Action',
+    'SDG 14 - Life Below Water',
+    'SDG 15 - Life on Land',
+    'SDG 16 - Peace, Justice and Strong Institutions',
+    'SDG 17 - Partnerships for the Goals'
   ];
+  const dynamicSdgs = systemOptions.value
+    .filter(o => o.category === 'sdg' && o.isActive !== false)
+    .sort((a, b) => (a.order - b.order) || a.label.localeCompare(b.label))
+    .map(o => o.label);
+  const ALL_SDGS = dynamicSdgs.length > 0 ? dynamicSdgs : DEFAULT_SDGS;
+  const sdgSplitIdx = Math.ceil(ALL_SDGS.length / 2);
 
   const userSdgs = form.sdgsAchieved || [];
 
@@ -668,7 +675,7 @@ export function generateDadHtml(
   <!-- Print fixed footer: anchored firmly in the footer area of EVERY page in print / PDF -->
   <div class="print-fixed-footer">
     <div class="footer-banner-box">
-      <img src="${MSUN_FOOTER_IMG}" class="footer-banner" alt="Mindanao State University at Naawan" />
+      <img src="${getMsunFooterUrl()}" class="footer-banner" alt="Mindanao State University at Naawan" />
     </div>
   </div>
 
@@ -678,7 +685,7 @@ export function generateDadHtml(
         <tr>
           <td class="doc-header-cell">
             <div class="header-banner-box">
-              <img src="${MSUN_HEADER_IMG}" class="header-banner" alt="Mindanao State University at Naawan" />
+              <img src="${getMsunHeaderUrl()}" class="header-banner" alt="Mindanao State University at Naawan" />
             </div>
           </td>
         </tr>
@@ -944,8 +951,8 @@ export function generateDadHtml(
           <div class="dad-section-header">G. &nbsp;&nbsp; Sustainable Development Goals Achieved</div>
           <table class="dad-inner-table">
             <tbody>
-              ${ALL_SDGS.slice(0, 9).map((sdg1, idx) => {
-                const sdg2 = ALL_SDGS.slice(9)[idx];
+              ${ALL_SDGS.slice(0, sdgSplitIdx).map((sdg1, idx) => {
+                const sdg2 = ALL_SDGS.slice(sdgSplitIdx)[idx];
                 const isChecked1 = userSdgs.some(s => s.toLowerCase().includes(sdg1.toLowerCase().split('-')[0].trim()));
                 const isChecked2 = sdg2 ? userSdgs.some(s => s.toLowerCase().includes(sdg2.toLowerCase().split('-')[0].trim())) : false;
                 return `
@@ -1005,7 +1012,7 @@ export function generateDadHtml(
     <!-- Screen footer: shown at bottom of paper sheet in browser screen mode -->
     <div class="screen-footer-banner">
       <div class="footer-banner-box">
-        <img src="${MSUN_FOOTER_IMG}" class="footer-banner" alt="Mindanao State University at Naawan" />
+        <img src="${getMsunFooterUrl()}" class="footer-banner" alt="Mindanao State University at Naawan" />
       </div>
     </div>
   </div>

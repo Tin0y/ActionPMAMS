@@ -22,7 +22,8 @@ import {
   resolveReviewedBySignatory,
   resolveRecordedBySignatory
 } from '../utils/accomplishmentExport';
-import { MSUN_HEADER_IMG, MSUN_FOOTER_IMG } from '../utils/msunHeaderFooter';
+import { getMsunHeaderUrl, getMsunFooterUrl } from '../utils/msunHeaderFooter';
+import { getEmailDomain } from '../services/optionsService';
 import { getAttachmentName, getAttachmentUrl } from '../services/fileService';
 
 const props = defineProps<{
@@ -91,7 +92,9 @@ const actualBudgetFormatted = computed(() => `₱${actualBudget.value.toLocaleSt
 const budgetSource = computed(() => form.value.budgetSource || props.activity?.designForm?.budgetSource || props.activity?.fundSource || (isSeniorsWeekSample.value ? 'Personal Funds & OVCSAS Fund 01' : '—'));
 const dateImpl = computed(() => form.value.dateOfImplementation || props.activity?.designForm?.dateImplementation || props.activity?.startDate || (isSeniorsWeekSample.value ? 'July 13, 2026 - July 17, 2026' : '—'));
 const resultCode = computed(() => form.value.resultCode || props.activity?.designForm?.resultCode || 'None');
-const email = computed(() => form.value.emailAddress || props.activity?.designForm?.emailAddress || `${(props.activity?.orgId || 'osd').toLowerCase()}@msunaawan.edu.ph`);
+const headerBannerUrl = computed(() => getMsunHeaderUrl());
+const footerBannerUrl = computed(() => getMsunFooterUrl());
+const email = computed(() => form.value.emailAddress || props.activity?.designForm?.emailAddress || `${(props.activity?.orgId || 'osd').toLowerCase()}@${getEmailDomain()}`);
 const duration = computed(() => {
   const raw = form.value.durationDays ?? props.activity?.designForm?.durationDays ?? (isSeniorsWeekSample.value ? 5 : 1);
   const str = String(raw).trim();
@@ -433,7 +436,7 @@ const handlePrint = async () => {
           
           <!-- 1. Institutional Header Banner -->
           <div class="mb-3">
-            <img :src="MSUN_HEADER_IMG" alt="Mindanao State University at Naawan" class="w-full h-auto object-contain block" />
+            <img :src="headerBannerUrl" alt="Mindanao State University at Naawan" class="w-full h-auto object-contain block" />
           </div>
 
           <!-- Triplicate Subheader Notice (Top Right) -->
@@ -703,7 +706,7 @@ const handlePrint = async () => {
 
           <!-- Institutional Footer Banner -->
           <div class="mt-8">
-            <img :src="MSUN_FOOTER_IMG" alt="Mindanao State University at Naawan" class="w-full h-auto object-contain block" />
+            <img :src="footerBannerUrl" alt="Mindanao State University at Naawan" class="w-full h-auto object-contain block" />
           </div>
 
         </div>

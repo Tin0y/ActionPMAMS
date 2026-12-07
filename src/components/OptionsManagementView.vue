@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue';
-import { SystemDropdownOption, SystemOptionCategory, Activity, StudentOrganization, UserAccount } from '../types';
+import { ref, computed, onMounted, onUnmounted } from 'vue';
+import { SystemDropdownOption, SystemOptionCategory, Activity, StudentOrganization, UserAccount, ActionPlanTemplate, FiscalYear } from '../types';
 import { 
   systemOptions, 
   isOptionsBackendSynced,
@@ -11,8 +11,26 @@ import {
   toggleDropdownOptionActive,
   deleteDropdownOption,
   reorderDropdownOptions,
-  countOptionUsage
+  countOptionUsage,
+  getCampusCode,
+  getOrgRegPrefix,
+  getEmailDomain,
+  getDocumentHeaderUrl,
+  getDocumentFooterUrl,
+  saveSystemSetting
 } from '../services/optionsService';
+import { uploadStoredFile } from '../services/fileService';
+import { getMsunHeaderUrl, getMsunFooterUrl } from '../utils/msunHeaderFooter';
+import {
+  getActionPlanTemplates,
+  syncTemplatesWithBackend,
+  setDefaultTemplateInDb,
+  publishTemplateInDb,
+  duplicateTemplateInDb,
+  deleteTemplateFromDb,
+  getFiscalYears,
+  saveFiscalYearToDb
+} from '../services/db';
 import AddOptionModal from './AddOptionModal.vue';
 import { runWithActionLoading } from '../services/actionLoading';
 import { 
@@ -34,7 +52,15 @@ import {
   Building2,
   Calendar,
   Clock,
-  AlertCircle
+  AlertCircle,
+  FileSpreadsheet,
+  Star,
+  Copy,
+  ExternalLink,
+  Image as ImageIcon,
+  Upload,
+  Save,
+  Globe
 } from 'lucide-vue-next';
 import { areVenuesMatching, getActivityConflictSummary, ConflictItem } from '../utils/conflictDetection';
 
@@ -43,6 +69,42 @@ const props = defineProps<{
   organizations: StudentOrganization[];
   currentUser?: UserAccount | null;
 }>();
+
+const emit = defineEmits<{
+  (e: 'openTemplateBuilder', templateId?: string): void;
+}>();
+
+// Top-level Options Manager section: 'options' | 'templates' | 'settings'
+const activeManagerSection = ref<'options' | 'templates' | 'settings'>('options');
+
+// System Settings & Document Branding form state
+const campusCodeInput = ref(getCampusCode());
+const orgRegPrefixInput = ref(getOrgRegPrefix());
+const emailDomainInput = ref(getEmailDomain());
+const headerFileInputRef = ref<HTMLInputElement | null>(null);
+const footerFileInputRef = ref<HTMLInputElement | null>(null);
+const currentHeaderPreviewUrl = computed(() => getMsunHeaderUrl());
+const currentFooterPreviewUrl = computed(() => getMsunFooterUrl());
+const isCustomHeaderImage = computed(() => getDocumentHeaderUrl() !== '/msun-header.png');
+const isCustomFooterImage = computed(() => getDocumentFooterUrl() !== '/msun-footer.png');
+const currentYearPreview = new Date().getFullYear();
+
+const syncSettingsInputs = () => {
+  campusCodeInput.value = getCampusCode();
+  orgRegPrefixInput.value = getOrgRegPrefix();
+  emailDomainInput.value = getEmailDomain();
+};
+
+// DB-backed Action Plan Templates & Fiscal Years state
+const actionPlanTemplates = ref<ActionPlanTemplate[]>([]);
+const fiscalYearsList = ref<FiscalYear[]>([]);
+
+const refreshTemplatesAndFiscalYears = () => {
+  actionPlanTemplates.value = [...getActionPlanTemplates()].sort(
+    (a, b) => (Boolean(b.isDefault) ? 1 : 0) - (Boolean(a.isDefault) ? 1 : 0)
+  );
+  fiscalYearsList.value = [...getFiscalYears()];
+};
 
 // UI Filter States
 const activeCategoryFilter = ref<string>('ALL');
@@ -55,7 +117,21 @@ const editingOption = ref<SystemDropdownOption | null>(null);
 const feedbackMessage = ref<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
 
 onMounted(() => {
-  syncOptionsWithBackend().catch(() => {});
+  syncOptionsWithBackend()
+    .then(() => syncSettingsInputs())
+    .catch(() => {});
+  syncSettingsInputs();
+  refreshTemplatesAndFiscalYears();
+  syncTemplatesWithBackend()
+    .then(() => refreshTemplatesAndFiscalYears())
+    .catch(() => {});
+  window.addEventListener('apmams:templates-updated', refreshTemplatesAndFiscalYears);
+  window.addEventListener('apmams:fiscal-years-updated', refreshTemplatesAndFiscalYears);
+});
+
+onUnmounted(() => {
+  window.removeEventListener('apmams:templates-updated', refreshTemplatesAndFiscalYears);
+  window.removeEventListener('apmams:fiscal-years-updated', refreshTemplatesAndFiscalYears);
 });
 
 // Venue Reservations Inspection Modal (Section 9)
@@ -98,12 +174,15 @@ const showFeedback = (type: 'success' | 'error' | 'info', text: string) => {
   }, 4500);
 };
 
-// Summary Metrics
-const totalOptionsCount = computed(() => systemOptions.value.length);
+// Summary Metrics (exclude internal system_setting rows managed in System Settings & Branding tab)
+const totalOptionsCount = computed(() =>
+  systemOptions.value.filter(o => o.category !== 'system_setting').length
+);
 
 // Filtered Options List
 const filteredOptions = computed(() => {
   return systemOptions.value.filter(opt => {
+    if (opt.category === 'system_setting') return false;
     // Category filter
     if (activeCategoryFilter.value !== 'ALL' && opt.category !== activeCategoryFilter.value) {
       return false;
@@ -272,6 +351,268 @@ const onModalClose = () => {
 const onOptionSaved = (opt: SystemDropdownOption) => {
   showFeedback('success', `Successfully saved option "${opt.label}".`);
 };
+
+// Action Plan Template Maintenance Actions (DB-synced)
+const getFiscalYearsUsingTemplate = (templateId: string): FiscalYear[] => {
+  return fiscalYearsList.value.filter(fy => fy.templateId === templateId);
+};
+
+const handleSetDefaultTemplate = async (tpl: ActionPlanTemplate) => {
+  if (tpl.isDefault) return;
+  try {
+    await runWithActionLoading(
+      {
+        title: 'Updating Default Template...',
+        itemName: tpl.name,
+        message: 'Saving the active system default Action Plan template to the database. Please wait...',
+        tone: 'emerald'
+      },
+      async () => {
+        await setDefaultTemplateInDb(tpl.id);
+        refreshTemplatesAndFiscalYears();
+      }
+    );
+    showFeedback('success', `"${tpl.name}" is now set as the active default Action Plan template.`);
+  } catch (err: any) {
+    showFeedback('error', err?.message || 'Failed to set default template.');
+  }
+};
+
+const handlePublishTemplateFromOptions = async (tpl: ActionPlanTemplate) => {
+  if (tpl.status === 'Published') return;
+  try {
+    await runWithActionLoading(
+      {
+        title: 'Publishing Template...',
+        itemName: tpl.name,
+        message: 'Publishing template so it can be assigned to fiscal years. Please wait...',
+        tone: 'emerald'
+      },
+      async () => {
+        await publishTemplateInDb(tpl.id);
+        refreshTemplatesAndFiscalYears();
+      }
+    );
+    showFeedback('success', `Published template "${tpl.name}".`);
+  } catch (err: any) {
+    showFeedback('error', err?.message || 'Failed to publish template.');
+  }
+};
+
+const handleDuplicateTemplateFromOptions = async (tpl: ActionPlanTemplate) => {
+  try {
+    const copy = await runWithActionLoading(
+      {
+        title: 'Duplicating Template...',
+        itemName: tpl.name,
+        message: 'Creating an editable Draft copy of this template in the database. Please wait...',
+        tone: 'blue'
+      },
+      async () => {
+        const created = await duplicateTemplateInDb(tpl.id);
+        refreshTemplatesAndFiscalYears();
+        return created;
+      }
+    );
+    if (copy) {
+      showFeedback('success', `Duplicated "${tpl.name}" as "${copy.name}".`);
+    }
+  } catch (err: any) {
+    showFeedback('error', err?.message || 'Failed to duplicate template.');
+  }
+};
+
+const handleDeleteTemplateFromOptions = async (tpl: ActionPlanTemplate) => {
+  if (tpl.isDefault) {
+    showFeedback('error', 'Cannot delete the active default template. Set another template as default first.');
+    return;
+  }
+  const assignedFys = getFiscalYearsUsingTemplate(tpl.id);
+  if (assignedFys.length > 0) {
+    showFeedback(
+      'error',
+      `Cannot delete "${tpl.name}" because it is assigned to ${assignedFys.map(f => f.name).join(', ')}. Switch those fiscal years to another template first.`
+    );
+    return;
+  }
+  if (actionPlanTemplates.value.length <= 1) {
+    showFeedback('error', 'At least one Action Plan template must remain in the system.');
+    return;
+  }
+  const ok = window.confirm(`Permanently delete template "${tpl.name}"? This cannot be undone.`);
+  if (!ok) return;
+
+  try {
+    await runWithActionLoading(
+      {
+        title: 'Deleting Template...',
+        itemName: tpl.name,
+        message: 'Removing Action Plan template from the database. Please wait...',
+        tone: 'rose'
+      },
+      async () => {
+        await deleteTemplateFromDb(tpl.id);
+        refreshTemplatesAndFiscalYears();
+      }
+    );
+    showFeedback('info', `Deleted template "${tpl.name}".`);
+  } catch (err: any) {
+    showFeedback('error', err?.message || 'Failed to delete template.');
+  }
+};
+
+const handleChangeFiscalYearTemplate = async (fy: FiscalYear, newTemplateId: string) => {
+  if (!newTemplateId || fy.templateId === newTemplateId) return;
+  const tpl = actionPlanTemplates.value.find(t => t.id === newTemplateId);
+  try {
+    await runWithActionLoading(
+      {
+        title: 'Updating Fiscal Year Template...',
+        itemName: fy.name,
+        message: `Assigning "${tpl?.name || newTemplateId}" to ${fy.name} in the database. Please wait...`,
+        tone: 'blue'
+      },
+      async () => {
+        await saveFiscalYearToDb({
+          ...fy,
+          templateId: newTemplateId,
+          updatedAt: new Date().toISOString()
+        });
+        refreshTemplatesAndFiscalYears();
+      }
+    );
+    showFeedback('success', `${fy.name} now uses template "${tpl?.name || newTemplateId}".`);
+  } catch (err: any) {
+    showFeedback('error', err?.message || 'Failed to update fiscal year template.');
+    refreshTemplatesAndFiscalYears();
+  }
+};
+const handleSaveInstitutionalSettings = async () => {
+  const cleanCampus = (campusCodeInput.value || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const cleanOrgPrefix = (orgRegPrefixInput.value || '').trim().toUpperCase().replace(/[^A-Z0-9\-]/g, '');
+  const cleanDomain = (emailDomainInput.value || '').trim().replace(/^@+/, '').toLowerCase();
+
+  if (!cleanCampus) {
+    showFeedback('error', 'Campus / Document Prefix cannot be empty (e.g., MSUN).');
+    return;
+  }
+  if (!cleanOrgPrefix) {
+    showFeedback('error', 'Organization Registration Prefix cannot be empty (e.g., MSUN-SO).');
+    return;
+  }
+  if (!cleanDomain || !cleanDomain.includes('.')) {
+    showFeedback('error', 'Please enter a valid institutional email domain (e.g., msunaawan.edu.ph).');
+    return;
+  }
+
+  try {
+    await runWithActionLoading(
+      {
+        title: 'Saving Institutional Settings...',
+        itemName: cleanCampus,
+        message: 'Updating institutional prefixes and email domain in the database. Please wait...',
+        tone: 'emerald'
+      },
+      async () => {
+        await saveSystemSetting(
+          'opt_set_campus_code',
+          'campus_code',
+          cleanCampus,
+          'Institutional prefix used in DAD & ACRPT control numbers'
+        );
+        await saveSystemSetting(
+          'opt_set_org_reg_prefix',
+          'org_reg_prefix',
+          cleanOrgPrefix,
+          'Registration prefix for student organizations'
+        );
+        await saveSystemSetting(
+          'opt_set_email_domain',
+          'email_domain',
+          cleanDomain,
+          'Institutional email domain for auto-generated accounts and documents'
+        );
+        syncSettingsInputs();
+      }
+    );
+    showFeedback('success', 'Institutional settings saved and applied across forms and documents.');
+  } catch (err: any) {
+    showFeedback('error', err?.message || 'Failed to save institutional settings.');
+  }
+};
+
+const handleUploadDocumentBanner = async (e: Event, kind: 'header' | 'footer') => {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+
+  if (!file.type.startsWith('image/')) {
+    showFeedback('error', 'Please select a PNG, JPG, or WebP image file.');
+    return;
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    showFeedback('error', 'Letterhead image must be 5 MB or smaller.');
+    return;
+  }
+
+  const labelText = kind === 'header' ? 'Document Header Banner' : 'Document Footer Banner';
+  try {
+    await runWithActionLoading(
+      {
+        title: `Uploading ${labelText}...`,
+        itemName: file.name,
+        message: 'Uploading letterhead image to storage and syncing to the database. Please wait...',
+        tone: 'blue'
+      },
+      async () => {
+        const uploaded = await uploadStoredFile(file, {
+          scope: 'organization',
+          orgId: 'SYSTEM_BRANDING'
+        });
+        await saveSystemSetting(
+          kind === 'header' ? 'opt_set_doc_header' : 'opt_set_doc_footer',
+          kind === 'header' ? 'document_header_url' : 'document_footer_url',
+          uploaded.fileUrl,
+          kind === 'header'
+            ? 'Official document letterhead header image for DAD, ACRPT, and PDF/DOCX exports'
+            : 'Official document letterhead footer image for DAD, ACRPT, and PDF/DOCX exports'
+        );
+      }
+    );
+    showFeedback('success', `Updated ${labelText}. All DAD & ACRPT previews and exports now use the new image.`);
+  } catch (err: any) {
+    showFeedback('error', err?.message || `Failed to upload ${labelText}.`);
+  }
+};
+
+const handleResetDocumentBanner = async (kind: 'header' | 'footer') => {
+  const defaultPath = kind === 'header' ? '/msun-header.png' : '/msun-footer.png';
+  const labelText = kind === 'header' ? 'Document Header Banner' : 'Document Footer Banner';
+  try {
+    await runWithActionLoading(
+      {
+        title: `Resetting ${labelText}...`,
+        itemName: 'Default MSUN Letterhead',
+        message: 'Restoring the default letterhead image in the database. Please wait...',
+        tone: 'blue'
+      },
+      async () => {
+        await saveSystemSetting(
+          kind === 'header' ? 'opt_set_doc_header' : 'opt_set_doc_footer',
+          kind === 'header' ? 'document_header_url' : 'document_footer_url',
+          defaultPath,
+          kind === 'header'
+            ? 'Official document letterhead header image for DAD, ACRPT, and PDF/DOCX exports'
+            : 'Official document letterhead footer image for DAD, ACRPT, and PDF/DOCX exports'
+        );
+      }
+    );
+    showFeedback('info', `Restored default ${labelText}.`);
+  } catch (err: any) {
+    showFeedback('error', err?.message || `Failed to reset ${labelText}.`);
+  }
+};
 </script>
 
 <template>
@@ -296,9 +637,10 @@ const onOptionSaved = (opt: SystemDropdownOption) => {
           </h2>
         </div>
 
-        <!-- Add Option Button -->
+        <!-- Primary Action CTA -->
         <div class="flex items-center gap-3 shrink-0">
           <button
+            v-if="activeManagerSection === 'options'"
             type="button"
             @click="editingOption = null; isAddModalOpen = true"
             class="btn-primary flex items-center gap-2 cursor-pointer shadow-sm active:scale-95 transition-transform"
@@ -306,7 +648,76 @@ const onOptionSaved = (opt: SystemDropdownOption) => {
             <Plus class="w-4 h-4" />
             <span>Add New Option</span>
           </button>
+          <button
+            v-else-if="activeManagerSection === 'templates'"
+            type="button"
+            @click="emit('openTemplateBuilder')"
+            class="btn-primary flex items-center gap-2 cursor-pointer shadow-sm active:scale-95 transition-transform"
+          >
+            <ExternalLink class="w-4 h-4" />
+            <span>Open Template Builder</span>
+          </button>
+          <button
+            v-else
+            type="button"
+            @click="handleSaveInstitutionalSettings"
+            class="btn-primary flex items-center gap-2 cursor-pointer shadow-sm active:scale-95 transition-transform"
+          >
+            <Save class="w-4 h-4" />
+            <span>Save Settings</span>
+          </button>
         </div>
+      </div>
+
+      <!-- Section Switcher: Dropdown Options vs Action Plan Templates vs System Settings -->
+      <div class="mt-4 pt-4 border-t border-slate-100 flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          @click="activeManagerSection = 'options'"
+          class="px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer"
+          :class="activeManagerSection === 'options'
+            ? 'bg-blue-600 text-white shadow-xs'
+            : 'bg-slate-100 text-slate-600 hover:bg-slate-200'"
+        >
+          <Sliders class="w-3.5 h-3.5" />
+          <span>Dropdown Options</span>
+          <span
+            class="text-[10px] px-1.5 py-0.5 rounded-md"
+            :class="activeManagerSection === 'options' ? 'bg-white/20 text-white' : 'bg-white text-slate-600'"
+          >
+            {{ totalOptionsCount }}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          @click="activeManagerSection = 'templates'"
+          class="px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer"
+          :class="activeManagerSection === 'templates'
+            ? 'bg-blue-600 text-white shadow-xs'
+            : 'bg-slate-100 text-slate-600 hover:bg-slate-200'"
+        >
+          <FileSpreadsheet class="w-3.5 h-3.5" />
+          <span>Action Plan Templates</span>
+          <span
+            class="text-[10px] px-1.5 py-0.5 rounded-md"
+            :class="activeManagerSection === 'templates' ? 'bg-white/20 text-white' : 'bg-white text-slate-600'"
+          >
+            {{ actionPlanTemplates.length }}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          @click="activeManagerSection = 'settings'; syncSettingsInputs()"
+          class="px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer"
+          :class="activeManagerSection === 'settings'
+            ? 'bg-blue-600 text-white shadow-xs'
+            : 'bg-slate-100 text-slate-600 hover:bg-slate-200'"
+        >
+          <Globe class="w-3.5 h-3.5" />
+          <span>System Settings & Branding</span>
+        </button>
       </div>
     </div>
 
@@ -339,6 +750,7 @@ const onOptionSaved = (opt: SystemDropdownOption) => {
       </button>
     </div>
 
+    <template v-if="activeManagerSection === 'options'">
     <!-- Category Filter Pills Bar -->
     <div class="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-2xs space-y-2.5">
       <div class="flex items-center justify-between px-1">
@@ -607,6 +1019,403 @@ const onOptionSaved = (opt: SystemDropdownOption) => {
           </table>
         </div>
       </div>
+    </template>
+
+    <!-- Action Plan Templates Management Section (DB-Synced Future-Proof Configuration) -->
+    <template v-else-if="activeManagerSection === 'templates'">
+      <div class="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden">
+        <div class="px-5 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-slate-50/70">
+          <div>
+            <h3 class="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <FileSpreadsheet class="w-4 h-4 text-blue-600" />
+              <span>Stored Action Plan Templates</span>
+            </h3>
+            <p class="text-xs text-slate-500 mt-0.5">
+              All templates are stored in PostgreSQL. Switch the active default template or customize columns anytime for long-term maintenance.
+            </p>
+          </div>
+          <span class="text-[11px] font-bold text-slate-500 shrink-0">
+            {{ actionPlanTemplates.length }} template{{ actionPlanTemplates.length === 1 ? '' : 's' }} in DB
+          </span>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-extrabold text-slate-500 uppercase tracking-wider">
+                <th class="py-3 px-5">Template</th>
+                <th class="py-3 px-4">Status</th>
+                <th class="py-3 px-4">Columns</th>
+                <th class="py-3 px-4">Assigned Fiscal Years</th>
+                <th class="py-3 px-5 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100 text-xs">
+              <tr
+                v-for="tpl in actionPlanTemplates"
+                :key="tpl.id"
+                class="hover:bg-slate-50/80 transition-colors"
+              >
+                <td class="py-3.5 px-5">
+                  <div class="flex items-start gap-3">
+                    <span
+                      class="w-4 h-4 rounded-md border border-slate-300 shrink-0 mt-0.5"
+                      :style="{ backgroundColor: tpl.headerColor || '#800000' }"
+                      :title="`Header Color: ${tpl.headerColor || '#800000'}`"
+                    ></span>
+                    <div class="min-w-0">
+                      <div class="flex items-center gap-2 flex-wrap">
+                        <span class="font-bold text-slate-900">{{ tpl.name }}</span>
+                        <span
+                          v-if="tpl.isDefault"
+                          class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-300"
+                        >
+                          <Star class="w-3 h-3 fill-amber-500 text-amber-600" />
+                          Default
+                        </span>
+                      </div>
+                      <p v-if="tpl.description" class="text-[11px] text-slate-500 mt-0.5 line-clamp-1">
+                        {{ tpl.description }}
+                      </p>
+                      <span class="text-[10px] text-slate-400 font-mono">
+                        {{ tpl.id }} · v{{ tpl.version || 1 }}
+                      </span>
+                    </div>
+                  </div>
+                </td>
+
+                <td class="py-3.5 px-4">
+                  <span
+                    class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold border"
+                    :class="tpl.status === 'Published'
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : 'bg-amber-50 text-amber-700 border-amber-200'"
+                  >
+                    {{ tpl.status || 'Draft' }}
+                  </span>
+                </td>
+
+                <td class="py-3.5 px-4 font-semibold text-slate-700">
+                  {{ tpl.columns?.length || 0 }} columns
+                </td>
+
+                <td class="py-3.5 px-4">
+                  <div v-if="getFiscalYearsUsingTemplate(tpl.id).length > 0" class="flex flex-wrap gap-1">
+                    <span
+                      v-for="fy in getFiscalYearsUsingTemplate(tpl.id)"
+                      :key="fy.id"
+                      class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200"
+                    >
+                      {{ fy.name }}
+                    </span>
+                  </div>
+                  <span v-else class="text-[11px] text-slate-400">None assigned</span>
+                </td>
+
+                <td class="py-3.5 px-5">
+                  <div class="flex items-center justify-end gap-1.5 flex-wrap">
+                    <button
+                      v-if="!tpl.isDefault"
+                      type="button"
+                      @click="handleSetDefaultTemplate(tpl)"
+                      class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 transition flex items-center gap-1 cursor-pointer"
+                      title="Make this the active default system template"
+                    >
+                      <Star class="w-3 h-3 text-amber-600" />
+                      <span>Set Default</span>
+                    </button>
+
+                    <button
+                      v-if="tpl.status !== 'Published'"
+                      type="button"
+                      @click="handlePublishTemplateFromOptions(tpl)"
+                      class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 transition flex items-center gap-1 cursor-pointer"
+                      title="Publish this Draft template"
+                    >
+                      <ShieldCheck class="w-3 h-3" />
+                      <span>Publish</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      @click="emit('openTemplateBuilder', tpl.id)"
+                      class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 transition flex items-center gap-1 cursor-pointer"
+                      title="Edit columns, headers, and styling in Template Builder"
+                    >
+                      <Edit3 class="w-3 h-3" />
+                      <span>Customize</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      @click="handleDuplicateTemplateFromOptions(tpl)"
+                      class="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 transition cursor-pointer"
+                      title="Duplicate Template"
+                    >
+                      <Copy class="w-3.5 h-3.5" />
+                    </button>
+
+                    <button
+                      type="button"
+                      @click="handleDeleteTemplateFromOptions(tpl)"
+                      :disabled="tpl.isDefault || getFiscalYearsUsingTemplate(tpl.id).length > 0 || actionPlanTemplates.length <= 1"
+                      class="p-1.5 rounded-lg border transition cursor-pointer"
+                      :class="(tpl.isDefault || getFiscalYearsUsingTemplate(tpl.id).length > 0 || actionPlanTemplates.length <= 1)
+                        ? 'text-slate-300 border-slate-100 cursor-not-allowed opacity-50'
+                        : 'text-rose-600 hover:bg-rose-50 border-rose-200'"
+                      :title="tpl.isDefault
+                        ? 'Set another template as default before deleting'
+                        : (getFiscalYearsUsingTemplate(tpl.id).length > 0
+                          ? 'Reassign fiscal years using this template before deleting'
+                          : 'Delete Template')"
+                    >
+                      <Trash2 class="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Fiscal Year Template Assignment Card -->
+      <div class="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden">
+        <div class="px-5 py-4 border-b border-slate-100 bg-slate-50/70">
+          <h3 class="text-sm font-bold text-slate-900 flex items-center gap-2">
+            <Calendar class="w-4 h-4 text-blue-600" />
+            <span>Fiscal Year Template Assignment</span>
+          </h3>
+          <p class="text-xs text-slate-500 mt-0.5">
+            Switch which Action Plan template any Fiscal Year uses without touching code. Changes sync immediately to PostgreSQL.
+          </p>
+        </div>
+
+        <div class="divide-y divide-slate-100">
+          <div
+            v-for="fy in fiscalYearsList"
+            :key="fy.id"
+            class="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors"
+          >
+            <div class="flex items-center gap-3 min-w-0">
+              <span class="font-bold text-slate-900 text-sm">{{ fy.name }}</span>
+              <span
+                class="px-2 py-0.5 rounded-full text-[10px] font-bold border"
+                :class="fy.status === 'Open'
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  : 'bg-slate-100 text-slate-600 border-slate-200'"
+              >
+                {{ fy.status }}
+              </span>
+              <span class="text-[11px] text-slate-400 hidden md:inline">
+                {{ fy.startDate }} → {{ fy.endDate }}
+              </span>
+            </div>
+
+            <div class="flex items-center gap-2 shrink-0">
+              <label class="text-[11px] font-bold text-slate-500">Template:</label>
+              <select
+                :value="fy.templateId || actionPlanTemplates.find(t => t.isDefault)?.id || 'TEMPLATE-MSUN-DEFAULT'"
+                @change="handleChangeFiscalYearTemplate(fy, ($event.target as HTMLSelectElement).value)"
+                class="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-50 border border-slate-200 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
+              >
+                <option
+                  v-for="tpl in actionPlanTemplates"
+                  :key="tpl.id"
+                  :value="tpl.id"
+                >
+                  {{ tpl.name }} ({{ tpl.status }}){{ tpl.isDefault ? ' ★ Default' : '' }}
+                </option>
+              </select>
+            </div>
+          </div>
+
+          <div v-if="fiscalYearsList.length === 0" class="py-10 text-center text-xs text-slate-400">
+            No fiscal years configured yet.
+          </div>
+        </div>
+      </div>
+    </template>
+
+    <!-- System Settings & Document Branding Section -->
+    <template v-else>
+      <!-- Card 1: Institutional Identifiers & Email Domain -->
+      <div class="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden">
+        <div class="px-5 py-4 border-b border-slate-100 bg-slate-50/70">
+          <h3 class="text-sm font-bold text-slate-900 flex items-center gap-2">
+            <Globe class="w-4 h-4 text-blue-600" />
+            <span>Institutional Identifiers & Email Domain</span>
+          </h3>
+          <p class="text-xs text-slate-500 mt-0.5">
+            Configure campus prefixes and email domains used in auto-generated accounts, organization registration numbers, and DAD / ACRPT control numbers.
+          </p>
+        </div>
+
+        <div class="p-5 grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1.5">Campus / Document Prefix</label>
+            <input
+              v-model="campusCodeInput"
+              type="text"
+              maxlength="16"
+              placeholder="e.g., MSUN"
+              class="w-full px-3.5 py-2 text-xs font-bold uppercase bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white"
+            />
+            <p class="text-[11px] text-slate-500 mt-1.5 font-mono">
+              Preview: {{ (campusCodeInput || 'MSUN').toUpperCase() }}-CBIT-DAD-001-{{ currentYearPreview }}-REV01
+            </p>
+          </div>
+
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1.5">Org Registration Prefix</label>
+            <input
+              v-model="orgRegPrefixInput"
+              type="text"
+              maxlength="24"
+              placeholder="e.g., MSUN-SO"
+              class="w-full px-3.5 py-2 text-xs font-bold uppercase bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white"
+            />
+            <p class="text-[11px] text-slate-500 mt-1.5 font-mono">
+              Preview: {{ (orgRegPrefixInput || 'MSUN-SO').toUpperCase() }}-{{ currentYearPreview }}-001
+            </p>
+          </div>
+
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1.5">Institutional Email Domain</label>
+            <input
+              v-model="emailDomainInput"
+              type="text"
+              maxlength="80"
+              placeholder="e.g., msunaawan.edu.ph"
+              class="w-full px-3.5 py-2 text-xs font-bold lowercase bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white"
+            />
+            <p class="text-[11px] text-slate-500 mt-1.5 font-mono">
+              Preview: firstname.lastname@{{ (emailDomainInput || 'msunaawan.edu.ph').replace(/^@+/, '').toLowerCase() }}
+            </p>
+          </div>
+        </div>
+
+        <div class="px-5 py-3.5 bg-slate-50/70 border-t border-slate-100 flex items-center justify-end">
+          <button
+            type="button"
+            @click="handleSaveInstitutionalSettings"
+            class="btn-primary btn-sm flex items-center gap-1.5 cursor-pointer"
+          >
+            <Save class="w-3.5 h-3.5" />
+            <span>Save Institutional Settings</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Card 2: Official Document Letterhead (Header & Footer Images) -->
+      <div class="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden">
+        <div class="px-5 py-4 border-b border-slate-100 bg-slate-50/70">
+          <h3 class="text-sm font-bold text-slate-900 flex items-center gap-2">
+            <ImageIcon class="w-4 h-4 text-blue-600" />
+            <span>Official Document Letterhead (Header & Footer)</span>
+          </h3>
+          <p class="text-xs text-slate-500 mt-0.5">
+            Upload updated ISO / university letterhead banner images anytime. All DAD and ACRPT previews, PDF, HTML, and Word (.docx) exports automatically reflect these banners.
+          </p>
+        </div>
+
+        <div class="p-5 grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <!-- Header Banner -->
+          <div class="border border-slate-200 rounded-2xl p-4 space-y-3 bg-slate-50/50">
+            <div class="flex items-center justify-between gap-2">
+              <div>
+                <h4 class="text-xs font-extrabold text-slate-900 uppercase tracking-wider">Document Header Banner</h4>
+                <p class="text-[11px] text-slate-500">Top banner on official DAD & ACRPT pages</p>
+              </div>
+              <span
+                class="px-2 py-0.5 rounded-full text-[10px] font-bold border"
+                :class="isCustomHeaderImage ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-slate-100 text-slate-600 border-slate-200'"
+              >
+                {{ isCustomHeaderImage ? 'Custom Uploaded' : 'Default MSUN' }}
+              </span>
+            </div>
+
+            <div class="bg-white border border-slate-200 rounded-xl p-2 flex items-center justify-center min-h-[88px] overflow-hidden">
+              <img :src="currentHeaderPreviewUrl" alt="Document Header Preview" class="max-h-24 w-auto object-contain" />
+            </div>
+
+            <div class="flex items-center gap-2 flex-wrap">
+              <input
+                ref="headerFileInputRef"
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                class="hidden"
+                @change="(e) => handleUploadDocumentBanner(e, 'header')"
+              />
+              <button
+                type="button"
+                @click="headerFileInputRef?.click()"
+                class="btn-secondary btn-sm flex items-center gap-1.5 cursor-pointer"
+              >
+                <Upload class="w-3.5 h-3.5" />
+                <span>Upload New Header</span>
+              </button>
+              <button
+                v-if="isCustomHeaderImage"
+                type="button"
+                @click="handleResetDocumentBanner('header')"
+                class="px-3 py-1.5 text-xs font-bold rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 transition flex items-center gap-1.5 cursor-pointer"
+              >
+                <RotateCcw class="w-3.5 h-3.5" />
+                <span>Reset Default</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Footer Banner -->
+          <div class="border border-slate-200 rounded-2xl p-4 space-y-3 bg-slate-50/50">
+            <div class="flex items-center justify-between gap-2">
+              <div>
+                <h4 class="text-xs font-extrabold text-slate-900 uppercase tracking-wider">Document Footer Banner</h4>
+                <p class="text-[11px] text-slate-500">Bottom banner on official DAD & ACRPT pages</p>
+              </div>
+              <span
+                class="px-2 py-0.5 rounded-full text-[10px] font-bold border"
+                :class="isCustomFooterImage ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-slate-100 text-slate-600 border-slate-200'"
+              >
+                {{ isCustomFooterImage ? 'Custom Uploaded' : 'Default MSUN' }}
+              </span>
+            </div>
+
+            <div class="bg-white border border-slate-200 rounded-xl p-2 flex items-center justify-center min-h-[88px] overflow-hidden">
+              <img :src="currentFooterPreviewUrl" alt="Document Footer Preview" class="max-h-24 w-auto object-contain" />
+            </div>
+
+            <div class="flex items-center gap-2 flex-wrap">
+              <input
+                ref="footerFileInputRef"
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                class="hidden"
+                @change="(e) => handleUploadDocumentBanner(e, 'footer')"
+              />
+              <button
+                type="button"
+                @click="footerFileInputRef?.click()"
+                class="btn-secondary btn-sm flex items-center gap-1.5 cursor-pointer"
+              >
+                <Upload class="w-3.5 h-3.5" />
+                <span>Upload New Footer</span>
+              </button>
+              <button
+                v-if="isCustomFooterImage"
+                type="button"
+                @click="handleResetDocumentBanner('footer')"
+                class="px-3 py-1.5 text-xs font-bold rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 transition flex items-center gap-1.5 cursor-pointer"
+              >
+                <RotateCcw class="w-3.5 h-3.5" />
+                <span>Reset Default</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </template>
 
     <!-- Add / Edit Option Modal -->
     <AddOptionModal

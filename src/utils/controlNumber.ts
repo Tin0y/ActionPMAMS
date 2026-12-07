@@ -1,4 +1,5 @@
 import { Activity } from '../types';
+import { getCampusCode } from '../services/optionsService';
 
 export type ControlDocType = 'DAD' | 'ACRPT';
 
@@ -44,15 +45,16 @@ export function formatControlNumber(
   year: string,
   rev: string
 ): string {
+  const campus = getCampusCode();
   const cleanOrg = (org || 'SSC').trim().toUpperCase();
   const cleanYear = (year || String(new Date().getFullYear())).trim();
   const cleanNum = num.replace(/_/g, '').trim() || '_____';
   const cleanRev = rev.replace(/_/g, '').trim() || '___';
-  return `MSUN-${cleanOrg}-${docType}-${cleanNum}-${cleanYear}-REV${cleanRev}`;
+  return `${campus}-${cleanOrg}-${docType}-${cleanNum}-${cleanYear}-REV${cleanRev}`;
 }
 
 /**
- * Extracts editable NUM and REV parts from an existing MSUN control number string.
+ * Extracts editable NUM and REV parts from an existing control number string.
  * Strips placeholder underscores so blank fields appear empty in the UI inputs.
  */
 export function parseControlNumberParts(
@@ -62,9 +64,9 @@ export function parseControlNumberParts(
   const trimmed = (raw || '').trim();
   if (!trimmed) return { num: '', rev: '' };
 
-  // Match MSUN-<ORG>-<DAD|ACRPT>-<NUM>-<YEAR>-REV<REV>
+  // Match <CAMPUS>-<ORG>-<DAD|ACRPT>-<NUM>-<YEAR>-REV<REV>
   const fullPattern = new RegExp(
-    `^MSUN-[^-]+-${docType}-([^-]*)-(?:20\\d\\d)-REV(.*)$`,
+    `^[A-Z0-9]+-[^-]+-${docType}-([^-]*)-(?:20\\d\\d)-REV(.*)$`,
     'i'
   );
   const fullMatch = trimmed.match(fullPattern);

@@ -2,6 +2,7 @@ import { Activity, ActivityDesignForm, StudentOrganization, UserAccount } from '
 import { ORGANIZATIONS, INITIAL_USER_ACCOUNTS, isOrgMatch, isCollegeOrg } from '../data/initialData';
 import { cleanPersonName, formatPosition } from './accomplishmentSignatories';
 import { resolveControlNumberOrg, resolveControlNumberYear } from './controlNumber';
+import { getOfficialSignatoryOption, getCampusCode } from '../services/optionsService';
 
 export interface DadSignatoryDetails {
   name: string;
@@ -233,6 +234,68 @@ export function resolveDadDeanSignatory(
 }
 
 /**
+ * Resolves an institutional signatory slot using hybrid priority:
+ * 1. If the Options Manager entry has `preferManualOverride === true`, use Options Manager directly.
+ * 2. If `autoResolveRole` is provided (e.g. ROLE_OSD for OSD Director or ROLE_OVCSAS for OVCSAS),
+ *    auto-resolve from live active user accounts in the system.
+ * 3. Otherwise fall back to the editable Options Manager (`official_signatory`) entry, then static fallback.
+ */
+export function resolveInstitutionalSignatory(
+  slot: 'OSD_DIRECTOR' | 'OVCSAS' | 'VCAF' | 'CHANCELLOR' | 'ME_DAD' | 'ME_ACRPT',
+  fallbackName: string,
+  fallbackRole: string,
+  autoResolveRole?: 'ROLE_OSD' | 'ROLE_OVCSAS'
+): DadSignatoryDetails {
+  const opt = getOfficialSignatoryOption(slot);
+  const optName = (opt?.label || '').trim();
+  const optRole = (opt?.description || '').trim() || fallbackRole;
+
+  if (opt?.metadata?.preferManualOverride === true && optName) {
+    return { name: optName, role: optRole };
+  }
+
+  if (autoResolveRole) {
+    const liveUsers = getLiveUserAccounts();
+    const findOfficialAccount = (accounts: UserAccount[]): string => {
+      const candidates = accounts.filter(u => {
+        if (u.isActive === false) return false;
+        return getAllUserEntriesForLookup(u).some(entry => {
+          const rUpper = entry.role.toUpperCase();
+          if (autoResolveRole === 'ROLE_OSD') {
+            return rUpper === 'ROLE_OSD' || rUpper.includes('OSD');
+          }
+          return rUpper === 'ROLE_OVCSAS' || rUpper.includes('OVCSAS');
+        });
+      });
+      if (candidates.length === 0) return '';
+
+      // Prefer exact Director / Vice Chancellor title before general office staff
+      const preferred = candidates.find(u =>
+        getAllUserEntriesForLookup(u).some(entry => {
+          const label = `${entry.displayRole} ${entry.selectedRole || ''}`.toLowerCase();
+          if (autoResolveRole === 'ROLE_OSD') {
+            return label.includes('director');
+          }
+          return label.includes('vice chancellor') || label.includes('ovcsas');
+        })
+      );
+      const chosen = preferred || candidates[0];
+      return chosen ? extractUserFullName(chosen) : '';
+    };
+
+    const resolvedFromLive = findOfficialAccount(liveUsers);
+    if (resolvedFromLive) {
+      return { name: resolvedFromLive, role: optRole };
+    }
+  }
+
+  return {
+    name: optName || fallbackName,
+    role: optRole
+  };
+}
+
+/**
  * Builds the ordered 2-column signatory rows for DAD preview, PDF/HTML, and DOCX exports.
  * - College orgs (8 signatories): Prepared by, Adviser, College Dean, OSD Director | OVCSAS, VCAF, Chancellor, M&E
  * - Central orgs (7 signatories): Prepared by, Adviser, OSD Director, OVCSAS | VCAF, Chancellor, M&E
@@ -243,6 +306,11 @@ export function resolveDadSignatoryRows(
 ): DadSignatoryRow[] {
   const prepared = resolveDadPreparedBySignatory(activity, form);
   const adviser = resolveDadAdviserSignatory(activity, form);
+  const osd = resolveInstitutionalSignatory('OSD_DIRECTOR', 'SYLVIA C. LABIAL, RPM', 'Director, OSD', 'ROLE_OSD');
+  const ovcsas = resolveInstitutionalSignatory('OVCSAS', 'ARLEEN B. UY, MPA', 'Vice Chancellor for Student Affairs and Services', 'ROLE_OVCSAS');
+  const vcaf = resolveInstitutionalSignatory('VCAF', 'RHODA D. PERPETUA, CPA', 'Vice Chancellor for Administration and Finance');
+  const chancellor = resolveInstitutionalSignatory('CHANCELLOR', 'ELNOR C. ROA, PhD', 'Chancellor');
+  const meDad = resolveInstitutionalSignatory('ME_DAD', 'RAFAEL J. VICENTE', 'Monitoring and Evaluation Personnel');
   const isCollege = isCollegeOrg(activity.orgId);
 
   if (isCollege) {
@@ -250,19 +318,19 @@ export function resolveDadSignatoryRows(
     return [
       {
         left: { num: 1, label: 'Prepared by:', name: prepared.name, role: prepared.role },
-        right: { num: 5, label: 'Endorsed by:', name: 'ARLEEN B. UY, MPA', role: 'Vice Chancellor for Student Affairs and Services' }
+        right: { num: 5, label: 'Endorsed by:', name: ovcsas.name, role: ovcsas.role }
       },
       {
         left: { num: 2, label: 'Endorsed by:', name: adviser.name, role: adviser.role },
-        right: { num: 6, label: 'Funds Cleared by:', name: 'RHODA D. PERPETUA, CPA', role: 'Vice Chancellor for Administration and Finance' }
+        right: { num: 6, label: 'Funds Cleared by:', name: vcaf.name, role: vcaf.role }
       },
       {
         left: { num: 3, label: 'Endorsed by:', name: dean.name, role: dean.role },
-        right: { num: 7, label: 'Approved by:', name: 'ELNOR C. ROA, PhD', role: 'Chancellor' }
+        right: { num: 7, label: 'Approved by:', name: chancellor.name, role: chancellor.role }
       },
       {
-        left: { num: 4, label: 'Reviewed by:', name: 'SYLVIA C. LABIAL, RPM', role: 'Director, OSD' },
-        right: { num: 8, label: 'Recorded by:', name: 'RAFAEL J. VICENTE', role: 'Monitoring and Evaluation Personnel' }
+        left: { num: 4, label: 'Reviewed by:', name: osd.name, role: osd.role },
+        right: { num: 8, label: 'Recorded by:', name: meDad.name, role: meDad.role }
       }
     ];
   }
@@ -270,18 +338,18 @@ export function resolveDadSignatoryRows(
   return [
     {
       left: { num: 1, label: 'Prepared by:', name: prepared.name, role: prepared.role },
-      right: { num: 5, label: 'Funds Cleared by:', name: 'RHODA D. PERPETUA, CPA', role: 'Vice Chancellor for Administration and Finance' }
+      right: { num: 5, label: 'Funds Cleared by:', name: vcaf.name, role: vcaf.role }
     },
     {
       left: { num: 2, label: 'Endorsed by:', name: adviser.name, role: adviser.role },
-      right: { num: 6, label: 'Approved by:', name: 'ELNOR C. ROA, PhD', role: 'Chancellor' }
+      right: { num: 6, label: 'Approved by:', name: chancellor.name, role: chancellor.role }
     },
     {
-      left: { num: 3, label: 'Reviewed by:', name: 'SYLVIA C. LABIAL, RPM', role: 'Director, OSD' },
-      right: { num: 7, label: 'Recorded by:', name: 'RAFAEL J. VICENTE', role: 'Monitoring and Evaluation Personnel' }
+      left: { num: 3, label: 'Reviewed by:', name: osd.name, role: osd.role },
+      right: { num: 7, label: 'Recorded by:', name: meDad.name, role: meDad.role }
     },
     {
-      left: { num: 4, label: 'Endorsed by:', name: 'ARLEEN B. UY, MPA', role: 'Vice Chancellor for Student Affairs and Services' }
+      left: { num: 4, label: 'Endorsed by:', name: ovcsas.name, role: ovcsas.role }
     }
   ];
 }
@@ -451,7 +519,7 @@ export function getDadControlNo(
     if (yMatch) year = yMatch[1];
   }
 
-  return `MSUN-${orgCode}-DAD-_____-${year}-REV___`;
+  return `${getCampusCode()}-${orgCode}-DAD-_____-${year}-REV___`;
 }
 
 /**

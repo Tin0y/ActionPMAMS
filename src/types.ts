@@ -18,6 +18,12 @@ export type SystemOptionCategory =
   | 'timeframe'
   | 'timeframe_week'
   | 'rating'
+  | 'official_signatory'
+  | 'accreditation_requirement'
+  | 'defer_reason'
+  | 'officer_role'
+  | 'sdg'
+  | 'system_setting'
   | 'template_field'
   | 'other';
 
@@ -391,6 +397,8 @@ export interface StudentOrganization {
   id: OrgId;
   name: string;
   acronym: string;
+  type?: 'COLLEGE' | 'CENTRAL';
+  organizationType?: 'COLLEGE' | 'CENTRAL';
   nature: string;
   status: 'Active' | 'Inactive' | string;
   registeredNumber: string;

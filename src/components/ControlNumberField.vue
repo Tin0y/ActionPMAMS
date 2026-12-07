@@ -5,6 +5,7 @@ import {
   formatControlNumber,
   parseControlNumberParts
 } from '../utils/controlNumber';
+import { getCampusCode } from '../services/optionsService';
 
 const props = withDefaults(
   defineProps<{
@@ -28,6 +29,7 @@ const numPart = ref('');
 const revPart = ref('');
 let isSyncingFromProp = false;
 
+const campusCode = computed(() => getCampusCode());
 const cleanOrg = computed(() => (props.orgCode || 'SSC').trim().toUpperCase());
 const cleanYear = computed(() => (props.yearCode || String(new Date().getFullYear())).trim());
 
@@ -63,16 +65,16 @@ watch([numPart, revPart], () => {
         Control Number <span class="text-red-500">*</span>
       </label>
       <span class="text-[10px] font-mono text-slate-500">
-        Format: MSUN-[ORG]-{{ docType }}-[NUM]-[YEAR]-REV[REV]
+        Format: {{ campusCode }}-[ORG]-{{ docType }}-[NUM]-[YEAR]-REV[REV]
       </span>
     </div>
 
     <div class="flex items-center gap-1.5 py-0.5 flex-wrap text-xs sm:text-sm font-bold text-slate-800 font-mono">
       <span
         class="px-2.5 py-1.5 rounded-lg bg-slate-200/80 border border-slate-300 text-slate-900 select-none text-xs"
-        title="Automatically filled from Organization and Document Type"
+        title="Automatically filled from Institution, Organization, and Document Type"
       >
-        MSUN-{{ cleanOrg }}-{{ docType }}-
+        {{ campusCode }}-{{ cleanOrg }}-{{ docType }}-
       </span>
 
       <input

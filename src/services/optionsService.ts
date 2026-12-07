@@ -55,6 +55,39 @@ function ensureSeededCategories(list: SystemDropdownOption[]): { options: System
   actSeeds.forEach(seed => {
     if (!existingIds.has(seed.id) && !existingActValues.has((seed.value || '').trim().toLowerCase())) {
       result.push({ ...seed });
+      existingIds.add(seed.id);
+      changed = true;
+    }
+  });
+
+  // Ensure newly added future-proofing categories are seeded once if absent
+  const autoSeedCategories = [
+    'official_signatory',
+    'accreditation_requirement',
+    'defer_reason',
+    'officer_role',
+    'sdg',
+    'system_setting'
+  ];
+  const existingCats = new Set(result.map(o => o.category));
+  for (const cat of autoSeedCategories) {
+    if (!existingCats.has(cat)) {
+      const seeds = INITIAL_DROPDOWN_OPTIONS.filter(o => o.category === cat);
+      seeds.forEach(seed => {
+        if (!existingIds.has(seed.id)) {
+          result.push({ ...seed });
+          existingIds.add(seed.id);
+          changed = true;
+        }
+      });
+    }
+  }
+
+  // Ensure individual required system_setting and official_signatory keys exist
+  INITIAL_DROPDOWN_OPTIONS.filter(o => o.category === 'system_setting' || o.category === 'official_signatory').forEach(seed => {
+    if (!existingIds.has(seed.id)) {
+      result.push({ ...seed });
+      existingIds.add(seed.id);
       changed = true;
     }
   });
@@ -156,6 +189,11 @@ export const OPTION_CATEGORIES: OptionCategoryConfig[] = [
   { key: 'timeframe', name: 'Timeframe Months', description: 'Months and semester timing choices', badgeColor: CONSISTENT_CATEGORY_BADGE },
   { key: 'timeframe_week', name: 'Timeframe Weeks', description: 'Weekly and period timing choices for Action Plan', badgeColor: CONSISTENT_CATEGORY_BADGE },
   { key: 'rating', name: 'Accomplishment Ratings', description: 'Performance rating scale for accomplishment forms', badgeColor: CONSISTENT_CATEGORY_BADGE },
+  { key: 'sdg', name: 'SDGs & Strategic Goals', description: 'Sustainable Development Goals selectable in DAD forms', badgeColor: 'bg-emerald-50 text-emerald-800 border-emerald-200' },
+  { key: 'accreditation_requirement', name: 'Accreditation Checklist', description: 'Required compliance documents for student organizations', badgeColor: 'bg-violet-50 text-violet-800 border-violet-200' },
+  { key: 'defer_reason', name: 'Deferral Remarks', description: 'Preset review deferral reasons for approvers', badgeColor: 'bg-amber-50 text-amber-800 border-amber-200' },
+  { key: 'officer_role', name: 'Officer & Office Roles', description: 'Editable positions available when creating or editing user accounts', badgeColor: 'bg-sky-50 text-sky-800 border-sky-200' },
+  { key: 'official_signatory', name: 'Document Signatories', description: 'University officials shown on DAD & ACRPT exports (with live account auto-resolve)', badgeColor: 'bg-rose-50 text-rose-800 border-rose-200' },
   { key: 'other', name: 'Other Configurable Choices', description: 'Miscellaneous system options', badgeColor: CONSISTENT_CATEGORY_BADGE }
 ];
 
@@ -570,6 +608,160 @@ export async function reorderDropdownOptions(category: string, orderedIds: strin
   }
 
   persistOptions();
+}
+
+/**
+ * Institutional System Settings & Branding Helpers (stored in apmams.system_dropdown_options category='system_setting')
+ */
+export function getSystemSetting(settingKey: string, fallback: string): string {
+  const opt = systemOptions.value.find(
+    o => o.category === 'system_setting' && o.label === settingKey && o.isActive !== false
+  );
+  const val = (opt?.value || '').trim();
+  return val || fallback;
+}
+
+export function getCampusCode(): string {
+  return getSystemSetting('campus_code', 'MSUN').toUpperCase();
+}
+
+export function getOrgRegPrefix(): string {
+  return getSystemSetting('org_reg_prefix', 'MSUN-SO').toUpperCase();
+}
+
+export function getEmailDomain(): string {
+  return getSystemSetting('email_domain', 'msunaawan.edu.ph').replace(/^@+/, '').toLowerCase();
+}
+
+export function getDocumentHeaderUrl(): string {
+  return getSystemSetting('document_header_url', '/msun-header.png');
+}
+
+export function getDocumentFooterUrl(): string {
+  return getSystemSetting('document_footer_url', '/msun-footer.png');
+}
+
+export async function saveSystemSetting(
+  id: string,
+  settingKey: string,
+  value: string,
+  description: string
+): Promise<SystemDropdownOption> {
+  const existing = systemOptions.value.find(o => o.id === id || (o.category === 'system_setting' && o.label === settingKey));
+  return saveDropdownOption({
+    id: existing?.id || id,
+    category: 'system_setting',
+    label: settingKey,
+    value: value.trim(),
+    description: existing?.description || description,
+    order: existing?.order || 1,
+    isActive: true,
+    isSystemProtected: true,
+    metadata: { ...(existing?.metadata || {}), settingKey }
+  });
+}
+
+/**
+ * Official Document Signatory lookup & update helpers
+ */
+export function getOfficialSignatoryOption(slot: string): SystemDropdownOption | undefined {
+  const upper = slot.trim().toUpperCase();
+  return systemOptions.value.find(
+    o =>
+      o.category === 'official_signatory' &&
+      o.isActive !== false &&
+      (String(o.value || '').trim().toUpperCase() === upper ||
+        String(o.metadata?.slot || '').trim().toUpperCase() === upper)
+  );
+}
+
+/**
+ * Officer & Office Roles lookup by scope ('college_org' | 'central_org' | 'osd' | 'ovcsas')
+ */
+export function getOfficerRolesForScope(
+  scope: 'college_org' | 'central_org' | 'osd' | 'ovcsas'
+): string[] {
+  const active = systemOptions.value
+    .filter(o => o.category === 'officer_role' && o.isActive !== false)
+    .sort((a, b) => (a.order - b.order) || a.label.localeCompare(b.label));
+
+  const matched = active
+    .filter(o => {
+      const scopes = Array.isArray(o.metadata?.scopes) ? o.metadata.scopes : [];
+      if (scopes.length === 0) {
+        // Custom roles added without explicit scope apply to student organizations by default
+        return scope === 'college_org' || scope === 'central_org';
+      }
+      return scopes.includes(scope);
+    })
+    .map(o => o.label.trim())
+    .filter(Boolean);
+
+  return Array.from(new Set(matched));
+}
+
+/**
+ * Dynamically extracts active College acronyms from Options Manager ('college') and DB College organizations
+ * so College Dean roles (e.g. CBIT Dean, CELS Dean, CESS Dean, CFMS Dean, plus any new College) stay automatic.
+ */
+export function getDynamicCollegeCodes(organizations: StudentOrganization[] = []): string[] {
+  const codes: string[] = [];
+  const seen = new Set<string>();
+  const addCode = (raw?: string | null) => {
+    const clean = (raw || '').trim().toUpperCase();
+    if (!clean || ['SSC', 'KAABAG', 'SENSSO', 'SENSO', 'OSD', 'OVCSAS', 'ADMIN', 'ALL'].includes(clean)) return;
+    const canonical = clean === 'CMFS' || clean === 'FIMSSO'
+      ? 'CFMS'
+      : clean === 'ELSSA'
+        ? 'CELS'
+        : clean === 'CBIT SEC'
+          ? 'CBIT'
+          : clean === 'CESS SO'
+            ? 'CESS'
+            : clean;
+    if (!seen.has(canonical)) {
+      seen.add(canonical);
+      codes.push(canonical);
+    }
+  };
+
+  // 1. Check live College-type student organizations
+  for (const org of organizations) {
+    if (!org || String(org.status || '').toLowerCase() === 'inactive') continue;
+    const explicitType = String(org.type || org.organizationType || '').trim().toUpperCase();
+    const upperId = (org.id || org.acronym || '').trim().toUpperCase();
+    const isCollege =
+      explicitType === 'COLLEGE' ||
+      (explicitType !== 'CENTRAL' && ['CBIT', 'CBIT SEC', 'CELS', 'ELSSA', 'CFMS', 'CMFS', 'FIMSSO', 'CESS', 'CESS SO'].includes(upperId));
+    if (isCollege) {
+      addCode(org.id || org.acronym);
+    }
+  }
+
+  // 2. Also inspect active Options Manager 'college' options that represent academic colleges
+  const collegeOpts = systemOptions.value
+    .filter(o => o.category === 'college' && o.isActive !== false)
+    .sort((a, b) => (a.order - b.order) || a.label.localeCompare(b.label));
+
+  for (const opt of collegeOpts) {
+    const label = (opt.label || '').trim();
+    const value = (opt.value || '').trim();
+    const isAcademicCollege =
+      /\bcollege\b/i.test(label) || /\bcollege\b/i.test(value) || opt.metadata?.isCollege === true;
+    if (!isAcademicCollege) continue;
+    const parenMatch = label.match(/\(([A-Za-z0-9\- ]{2,12})\)\s*$/);
+    if (parenMatch && parenMatch[1]) {
+      addCode(parenMatch[1]);
+    } else if (/^[A-Za-z0-9]{2,10}$/.test(value)) {
+      addCode(value);
+    }
+  }
+
+  // Ensure baseline order if none resolved
+  if (codes.length === 0) {
+    return ['CBIT', 'CELS', 'CESS', 'CFMS'];
+  }
+  return codes;
 }
 
 // Automatically sync on initial module import

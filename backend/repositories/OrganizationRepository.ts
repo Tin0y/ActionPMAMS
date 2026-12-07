@@ -62,16 +62,28 @@ export class OrganizationRepository {
             ? attachments.length
             : Number(row.attachmentCount ?? existing.attachmentCount ?? 0);
 
+          const resolvedType =
+            String(row.type || existing.type || existing.organizationType || '').trim().toUpperCase() === 'CENTRAL'
+              ? 'CENTRAL'
+              : String(row.type || existing.type || existing.organizationType || '').trim().toUpperCase() === 'COLLEGE'
+                ? 'COLLEGE'
+                : (['SSC', 'KAABAG', 'SENSSO', 'SENSO'].includes(String(row.id || row.acronym || '').trim().toUpperCase())
+                  ? 'CENTRAL'
+                  : 'COLLEGE');
+          const currentYear = new Date().getFullYear();
+
           this.orgs.set(row.id, {
             ...existing,
             ...row,
             id: row.id || existing.id,
             name: row.name || existing.name,
             acronym: existing.acronym || row.acronym,
+            type: resolvedType,
+            organizationType: resolvedType,
             nature: row.nature || existing.nature || 'Academic & Student Governance',
             status: row.status || existing.status || 'Active',
-            registeredNumber: row.registeredNumber || existing.registeredNumber || 'MSUN-SO-2026',
-            dateOfApplication: row.dateOfApplication || existing.dateOfApplication || '2026-01-10',
+            registeredNumber: row.registeredNumber || existing.registeredNumber || `MSUN-SO-${currentYear}`,
+            dateOfApplication: row.dateOfApplication || existing.dateOfApplication || `${currentYear}-01-10`,
             memberCount,
             attachmentCount,
             color: row.color || existing.color || 'blue',
@@ -116,8 +128,20 @@ export class OrganizationRepository {
   public async save(org: StudentOrganization): Promise<StudentOrganization> {
     const membersList = Array.isArray(org.membersList) ? org.membersList : [];
     const attachments = Array.isArray(org.attachments) ? org.attachments : [];
+    const resolvedOrgType: 'COLLEGE' | 'CENTRAL' =
+      String(org.type || org.organizationType || '').trim().toUpperCase() === 'CENTRAL'
+        ? 'CENTRAL'
+        : String(org.type || org.organizationType || '').trim().toUpperCase() === 'COLLEGE'
+          ? 'COLLEGE'
+          : (['SSC', 'KAABAG', 'SENSSO', 'SENSO'].includes(String(org.id || org.acronym || '').trim().toUpperCase())
+            ? 'CENTRAL'
+            : 'COLLEGE');
+    const todayDate = new Date().toISOString().split('T')[0];
+
     const normalized: StudentOrganization = {
       ...org,
+      type: resolvedOrgType,
+      organizationType: resolvedOrgType,
       membersList,
       attachments,
       memberCount: Array.isArray(org.membersList)
@@ -133,22 +157,23 @@ export class OrganizationRepository {
 
     const sql = `
       INSERT INTO apmams.organizations (
-        organization_name, acronym, org_code, description, president, email, registered_number, logo_url, sub_orgs,
+        organization_name, acronym, org_code, org_type, description, president, email, registered_number, logo_url, sub_orgs,
         nature, status, date_of_application, member_count, attachment_count, color, faculty_adviser, office_location,
         objectives, members_list, attachments
       ) VALUES (
         ${sqlEscape(normalized.name)},
         ${sqlEscape(normalized.id || normalized.acronym)},
         ${sqlEscape(normalized.id || normalized.acronym)},
+        ${sqlEscape(resolvedOrgType)},
         ${sqlEscape(normalized.description || '')},
         ${sqlEscape(normalized.president || '')},
-        ${sqlEscape((normalized as any).email || `${(normalized.id || 'org').toLowerCase()}@msun.edu.ph`)},
+        ${sqlEscape((normalized as any).email || `${(normalized.id || 'org').toLowerCase()}@msunaawan.edu.ph`)},
         ${sqlEscape(normalized.registeredNumber || '')},
         ${sqlEscape(normalized.logo || '')},
         ${sqlEscape((normalized as any).subOrgs || [])},
         ${sqlEscape(normalized.nature || 'Academic & Student Governance')},
         ${sqlEscape(normalized.status || 'Active')},
-        ${sqlEscape(normalized.dateOfApplication || '2026-01-10')},
+        ${sqlEscape(normalized.dateOfApplication || todayDate)},
         ${normalized.memberCount},
         ${normalized.attachmentCount},
         ${sqlEscape(normalized.color || 'blue')},
@@ -160,6 +185,7 @@ export class OrganizationRepository {
       )
       ON CONFLICT (acronym) DO UPDATE SET
         organization_name = EXCLUDED.organization_name,
+        org_type = EXCLUDED.org_type,
         description = EXCLUDED.description,
         president = EXCLUDED.president,
         email = EXCLUDED.email,

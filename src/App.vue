@@ -408,6 +408,14 @@ const isImportOpen = ref(false);
 const importTargetFiscalYear = ref('Fiscal Year 2027');
 const isCalendarModalOpen = ref(false);
 const selectedActivityForModal = ref<Activity | null>(null);
+const adminActionPlanInitialTab = ref<'fiscal_years' | 'organizations_explorer' | 'template_builder' | undefined>(undefined);
+const adminActionPlanInitialTemplateId = ref<string | undefined>(undefined);
+
+const handleOpenTemplateBuilderFromOptions = (templateId?: string) => {
+  adminActionPlanInitialTab.value = 'template_builder';
+  adminActionPlanInitialTemplateId.value = templateId || undefined;
+  currentAdminTab.value = 'action_plan';
+};
 
 // Scoped counts for active user's council
 const activeUserOrg = computed(() => {
@@ -1701,74 +1709,92 @@ const handleSwitchRole = async (
     return;
   }
 
-  const res = await switchSessionRole(newRole, {
-    orgId: targetOrgId,
-    actualOrg: targetActualOrg
-  });
-  if (!res.ok || !res.user) {
-    addToast('Switch Failed', res.message || 'Unable to switch active organization or role.', 'warning');
-    return;
-  }
+  let switchResult: { ok: boolean; user?: UserAccount; message?: string } = { ok: false };
 
-  authenticatedUser.value = res.user;
-  const idx = userAccounts.value.findIndex(u => u.id === res.user!.id);
-  if (idx !== -1) {
-    userAccounts.value[idx] = {
-      ...userAccounts.value[idx],
-      activeRole: newRole
-    };
-  }
+  await runWithActionLoading(
+    {
+      title: 'Switching View...',
+      itemName: targetLabel,
+      message: 'Updating active organization and loading workspace data. Please wait...',
+      tone: 'blue'
+    },
+    async () => {
+      const res = await switchSessionRole(newRole, {
+        orgId: targetOrgId,
+        actualOrg: targetActualOrg
+      });
+      switchResult = res;
+      if (!res.ok || !res.user) {
+        return;
+      }
 
-  const targetModule = getInitialModule(res.user);
-  currentModule.value = targetModule;
-  if (res.user.orgId && !['ADMIN', 'COLLEGE', 'ALL'].includes(res.user.orgId.toUpperCase())) {
-    selectedOrgFilter.value = res.user.orgId as OrgId;
-  } else {
-    selectedOrgFilter.value = 'ALL';
-  }
-  currentTab.value = 'dashboard';
-  currentApprovalTab.value = 'dashboard';
-  currentAdminTab.value = 'dashboard';
+      authenticatedUser.value = res.user;
+      const idx = userAccounts.value.findIndex(u => u.id === res.user!.id);
+      if (idx !== -1) {
+        userAccounts.value[idx] = {
+          ...userAccounts.value[idx],
+          activeRole: newRole
+        };
+      }
 
-  const isAdmin = newRole === 'ROLE_ADMIN' || newRole === 'System Administrator';
-  await Promise.all([
-    syncFromBackendApi(isAdmin),
-    notificationService.syncNotificationsWithBackend()
-  ]);
-  if (isAdmin) {
-    const serverUsers = await fetchSanitizedUsersFromApi();
-    if (serverUsers && serverUsers.length > 0) {
-      userAccounts.value = serverUsers;
-      try {
-        localStorage.setItem('msun_user_accounts', JSON.stringify(serverUsers));
-      } catch {}
-    } else {
-      try {
-        const raw = localStorage.getItem('msun_user_accounts');
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            userAccounts.value = parsed.map(sanitizeUserAccount);
+      const targetModule = getInitialModule(res.user);
+      currentModule.value = targetModule;
+      if (res.user.orgId && !['ADMIN', 'COLLEGE', 'ALL'].includes(res.user.orgId.toUpperCase())) {
+        selectedOrgFilter.value = res.user.orgId as OrgId;
+      } else {
+        selectedOrgFilter.value = 'ALL';
+      }
+      currentTab.value = 'dashboard';
+      currentApprovalTab.value = 'dashboard';
+      currentAdminTab.value = 'dashboard';
+
+      const isAdmin = newRole === 'ROLE_ADMIN' || newRole === 'System Administrator';
+      await Promise.all([
+        syncFromBackendApi(isAdmin),
+        notificationService.syncNotificationsWithBackend()
+      ]);
+      if (isAdmin) {
+        const serverUsers = await fetchSanitizedUsersFromApi();
+        if (serverUsers && serverUsers.length > 0) {
+          userAccounts.value = serverUsers;
+          try {
+            localStorage.setItem('msun_user_accounts', JSON.stringify(serverUsers));
+          } catch {}
+        } else {
+          try {
+            const raw = localStorage.getItem('msun_user_accounts');
+            if (raw) {
+              const parsed = JSON.parse(raw);
+              if (Array.isArray(parsed) && parsed.length > 0) {
+                userAccounts.value = parsed.map(sanitizeUserAccount);
+              }
+            }
+          } catch {}
+          if (userAccounts.value.length === 0) {
+            userAccounts.value = INITIAL_USER_ACCOUNTS.map(sanitizeUserAccount);
           }
         }
-      } catch {}
-      if (userAccounts.value.length === 0) {
-        userAccounts.value = INITIAL_USER_ACCOUNTS.map(sanitizeUserAccount);
-      }
-    }
-  } else {
-    try {
-      const raw = localStorage.getItem('msun_user_accounts');
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          userAccounts.value = parsed.map(sanitizeUserAccount);
+      } else {
+        try {
+          const raw = localStorage.getItem('msun_user_accounts');
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              userAccounts.value = parsed.map(sanitizeUserAccount);
+            }
+          }
+        } catch {}
+        if (userAccounts.value.length === 0) {
+          userAccounts.value = INITIAL_USER_ACCOUNTS.map(sanitizeUserAccount);
         }
       }
-    } catch {}
-    if (userAccounts.value.length === 0) {
-      userAccounts.value = INITIAL_USER_ACCOUNTS.map(sanitizeUserAccount);
+      await nextTick();
     }
+  );
+
+  if (!switchResult.ok || !switchResult.user) {
+    addToast('Switch Failed', switchResult.message || 'Unable to switch active organization or role.', 'warning');
+    return;
   }
 
   addToast(
@@ -2015,7 +2041,7 @@ const handleOpenLandingRequested = () => {
         :activities-count="scopedActivitiesCount"
         :action-plans-count="importedActionPlansCountForActiveYear"
         :fiscal-year="activeAdminFiscalYear"
-        @select-tab="(tab) => { currentAdminTab = tab; if (typeof window !== 'undefined' && window.innerWidth < 1024) isSidebarOpen = false; }"
+        @select-tab="(tab) => { adminActionPlanInitialTab = undefined; adminActionPlanInitialTemplateId = undefined; currentAdminTab = tab; if (typeof window !== 'undefined' && window.innerWidth < 1024) isSidebarOpen = false; }"
         @close="isSidebarOpen = false"
       />
 
@@ -2171,6 +2197,8 @@ const handleOpenLandingRequested = () => {
             :activities="activities"
             :organizations="organizations"
             :active-fiscal-year="activeAdminFiscalYear"
+            :initial-tab="adminActionPlanInitialTab"
+            :initial-template-id="adminActionPlanInitialTemplateId"
             @select-fiscal-year="(fy) => { activeAdminFiscalYear = fy; importTargetFiscalYear = fy; }"
             @create-folder="handleCreateFolder"
             @delete-folder="handleDeleteFolder"
@@ -2195,6 +2223,7 @@ const handleOpenLandingRequested = () => {
             :activities="activities"
             :organizations="organizations"
             :current-user="currentUser"
+            @open-template-builder="handleOpenTemplateBuilderFromOptions"
           />
         </template>
       </main>

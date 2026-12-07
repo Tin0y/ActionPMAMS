@@ -3,6 +3,7 @@ import { ref, computed } from 'vue';
 import { Activity, UserAccount, WorkflowHistoryRecord } from '../types';
 import { isCollegeOrg, evaluateStepPermission, isStudentOrgForActivity } from '../data/initialData';
 import { isSameOrg } from '../utils/organizationUtils';
+import { getOptionLabelsByCategory } from '../services/optionsService';
 import {
   CheckCircle2,
   Clock,
@@ -63,12 +64,16 @@ const deferStageId = ref<number>(1);
 const deferReasonInput = ref('');
 const deferPresetSelected = ref('');
 
-const presetDeferReasons = [
+const dynamicDeferReasons = getOptionLabelsByCategory('defer_reason');
+const DEFAULT_DEFER_REASONS = [
   'Deferred for revision of the proposed budget and supporting itemized quotations.',
   'Deferred for schedule adjustment due to conflict with university examination schedule.',
   'Deferred for attachment of Campus Facilities Office venue reservation confirmation.',
   'Deferred for clarification and specific alignment of student learning indicators.'
 ];
+const presetDeferReasons = computed(() =>
+  dynamicDeferReasons.value.length > 0 ? dynamicDeferReasons.value : DEFAULT_DEFER_REASONS
+);
 
 // Resubmit Modal State
 const isResubmitModalOpen = ref(false);

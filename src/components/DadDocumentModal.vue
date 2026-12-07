@@ -27,7 +27,8 @@ import {
   downloadDadAsDocx
 } from '../utils/dadExport';
 import { resolveDadPreparedBySignatory, resolveDadSignatoryRows, resolveDadOrgAcronym, getDadControlNo, resolveDadPoeLine } from '../utils/dadSignatories';
-import { MSUN_HEADER_IMG, MSUN_FOOTER_IMG } from '../utils/msunHeaderFooter';
+import { getMsunHeaderUrl, getMsunFooterUrl } from '../utils/msunHeaderFooter';
+import { getOptionLabelsByCategory, getEmailDomain } from '../services/optionsService';
 import { isCollegeOrg } from '../data/initialData';
 
 const props = defineProps<{
@@ -81,7 +82,12 @@ const budget = computed(() => Number(form.value.proposedBudget ?? props.activity
 const budgetFormatted = computed(() => `₱${budget.value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
 const resultCode = computed(() => form.value.resultCode || (hasActiveDadForm.value ? '—' : (props.activity?.strategicObjectives || 'OPCR-2027')));
 const budgetSource = computed(() => form.value.budgetSource || props.activity?.fundSource || (hasActiveDadForm.value ? '—' : `${props.activity?.orgId || 'SSC'} Funds`));
-const email = computed(() => form.value.emailAddress || (hasActiveDadForm.value ? '—' : `${(props.activity?.orgId || 'ssc').toLowerCase()}@msunaawan.edu.ph, osd@msunaawan.edu.ph`));
+const headerBannerUrl = computed(() => getMsunHeaderUrl());
+const footerBannerUrl = computed(() => getMsunFooterUrl());
+const email = computed(() => {
+  const dom = getEmailDomain();
+  return form.value.emailAddress || (hasActiveDadForm.value ? '—' : `${(props.activity?.orgId || 'ssc').toLowerCase()}@${dom}, osd@${dom}`);
+});
 const duration = computed(() => {
   const raw = form.value.durationDays !== undefined && form.value.durationDays !== null && String(form.value.durationDays).trim() !== ''
     ? String(form.value.durationDays).trim()
@@ -342,25 +348,28 @@ const campusFacilities = computed(() => {
 
 const attachmentFiles = computed(() => form.value.attachmentFiles || []);
 
-const ALL_SDGS = [
-  'SDG 1- No Poverty',
-  'SDG 2- Zero Hunger',
-  'SDG 3- Good Health and Well-being',
-  'SDG 4- Quality Education',
-  'SDG 5- Gender Equality',
-  'SDG 6- Clean Water and Sanitation',
-  'SDG 7- Affordable and Clean Energy',
-  'SDG 8- Decent Work and Economic Growth',
-  'SDG 9- Industry, Innovation and Infrastructure',
-  'SDG 10- Reduced Inequalities',
-  'SDG 11- Sustainable Cities and Communities',
-  'SDG 12- Responsible Consumption and Production',
-  'SDG 13- Climate Action',
-  'SDG 14- Life Below Water',
-  'SDG 15- Life on Land',
-  'SDG 16- Peace, Justice and Strong Institutions',
-  'SDG 17- Partnerships for the Goals'
+const dynamicSdgs = getOptionLabelsByCategory('sdg');
+const DEFAULT_SDGS = [
+  'SDG 1 - No Poverty',
+  'SDG 2 - Zero Hunger',
+  'SDG 3 - Good Health and Well-being',
+  'SDG 4 - Quality Education',
+  'SDG 5 - Gender Equality',
+  'SDG 6 - Clean Water and Sanitation',
+  'SDG 7 - Affordable and Clean Energy',
+  'SDG 8 - Decent Work and Economic Growth',
+  'SDG 9 - Industry, Innovation and Infrastructure',
+  'SDG 10 - Reduced Inequalities',
+  'SDG 11 - Sustainable Cities and Communities',
+  'SDG 12 - Responsible Consumption and Production',
+  'SDG 13 - Climate Action',
+  'SDG 14 - Life Below Water',
+  'SDG 15 - Life on Land',
+  'SDG 16 - Peace, Justice and Strong Institutions',
+  'SDG 17 - Partnerships for the Goals'
 ];
+const ALL_SDGS = computed(() => (dynamicSdgs.value.length > 0 ? dynamicSdgs.value : DEFAULT_SDGS));
+const sdgSplitIdx = computed(() => Math.ceil(ALL_SDGS.value.length / 2));
 
 const userSdgs = computed(() => form.value.sdgsAchieved || []);
 
@@ -533,7 +542,7 @@ const handlePrint = () => {
           
           <!-- 1. Institutional Header Banner (Picture 1) -->
           <div class="mb-0.5">
-            <img :src="MSUN_HEADER_IMG" alt="Mindanao State University at Naawan" class="w-full h-auto object-contain block" />
+            <img :src="headerBannerUrl" alt="Mindanao State University at Naawan" class="w-full h-auto object-contain block" />
           </div>
 
           <!-- Document Control Code & Triplicate Preview Notice (Top Right of Page 1) -->
@@ -800,15 +809,15 @@ const handlePrint = () => {
                   </div>
                   <table class="w-full max-w-full border-collapse border border-black text-[9px] sm:text-[9.5px] table-fixed box-border">
                     <tbody>
-                      <tr v-for="(sdg1, idx) in ALL_SDGS.slice(0, 9)" :key="idx">
+                      <tr v-for="(sdg1, idx) in ALL_SDGS.slice(0, sdgSplitIdx)" :key="idx">
                         <td class="border border-black p-1.5 w-1/2">
                           <span class="font-bold">{{ userSdgs.some(s => s.toLowerCase().includes(sdg1.toLowerCase().split('-')[0].trim())) ? '☑' : '☐' }}</span>
                           &nbsp;<strong>{{ sdg1 }}</strong>
                         </td>
                         <td class="border border-black p-1.5 w-1/2">
-                          <template v-if="ALL_SDGS.slice(9)[idx]">
-                            <span class="font-bold">{{ userSdgs.some(s => s.toLowerCase().includes(ALL_SDGS.slice(9)[idx].toLowerCase().split('-')[0].trim())) ? '☑' : '☐' }}</span>
-                            &nbsp;<strong>{{ ALL_SDGS.slice(9)[idx] }}</strong>
+                          <template v-if="ALL_SDGS.slice(sdgSplitIdx)[idx]">
+                            <span class="font-bold">{{ userSdgs.some(s => s.toLowerCase().includes(ALL_SDGS.slice(sdgSplitIdx)[idx].toLowerCase().split('-')[0].trim())) ? '☑' : '☐' }}</span>
+                            &nbsp;<strong>{{ ALL_SDGS.slice(sdgSplitIdx)[idx] }}</strong>
                           </template>
                         </td>
                       </tr>
@@ -880,7 +889,7 @@ const handlePrint = () => {
 
           <!-- Institutional Footer Banner (Picture 2) -->
           <div class="mt-8">
-            <img :src="MSUN_FOOTER_IMG" alt="Mindanao State University at Naawan" class="w-full h-auto object-contain block" />
+            <img :src="footerBannerUrl" alt="Mindanao State University at Naawan" class="w-full h-auto object-contain block" />
           </div>
 
         </div>

@@ -1,5 +1,5 @@
 import { Activity, ActivityAccomplishmentForm, AccomplishmentRow } from '../types';
-import { MSUN_HEADER_IMG, MSUN_FOOTER_IMG } from './msunHeaderFooter';
+import { getMsunHeaderUrl, getMsunFooterUrl } from './msunHeaderFooter';
 import { downloadHtmlDocumentAsPdf } from './htmlToPdfDownload';
 import { getAccomplishmentControlNo } from './accomplishmentDocxExport';
 import { getAttachmentName, getAttachmentUrl } from '../services/fileService';
@@ -621,7 +621,7 @@ The activity resulted in increased interaction, collaboration, and camaraderie a
   <!-- Print fixed footer: anchored firmly in the footer area of EVERY page in print / PDF -->
   <div class="print-fixed-footer">
     <div class="footer-banner-box">
-      <img src="${MSUN_FOOTER_IMG}" class="footer-banner" alt="Mindanao State University at Naawan" />
+      <img src="${getMsunFooterUrl()}" class="footer-banner" alt="Mindanao State University at Naawan" />
     </div>
   </div>
 
@@ -631,7 +631,7 @@ The activity resulted in increased interaction, collaboration, and camaraderie a
         <tr>
           <td class="doc-header-cell">
             <div class="header-banner-box">
-              <img src="${MSUN_HEADER_IMG}" class="header-banner" alt="Mindanao State University at Naawan" />
+              <img src="${getMsunHeaderUrl()}" class="header-banner" alt="Mindanao State University at Naawan" />
             </div>
           </td>
         </tr>
@@ -827,7 +827,7 @@ The activity resulted in increased interaction, collaboration, and camaraderie a
     <!-- Screen footer: shown at bottom of paper sheet in browser screen mode -->
     <div class="screen-footer-banner">
       <div class="footer-banner-box">
-        <img src="${MSUN_FOOTER_IMG}" class="footer-banner" alt="Mindanao State University at Naawan" />
+        <img src="${getMsunFooterUrl()}" class="footer-banner" alt="Mindanao State University at Naawan" />
       </div>
     </div>
   </div>

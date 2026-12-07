@@ -1,6 +1,6 @@
 import html2canvas from 'html2canvas';
 import { jsPDF } from 'jspdf';
-import { MSUN_HEADER_IMG, MSUN_FOOTER_IMG } from './msunHeaderFooter';
+import { getMsunHeaderUrl, getMsunFooterUrl } from './msunHeaderFooter';
 
 interface LoadedImageAsset {
   dataUrl: string;
@@ -132,8 +132,8 @@ export async function downloadHtmlDocumentAsPdf(
 
   const [headerAsset, footerAsset] = includeBanners
     ? await Promise.all([
-        loadImageAsDataUrl(MSUN_HEADER_IMG),
-        loadImageAsDataUrl(MSUN_FOOTER_IMG)
+        loadImageAsDataUrl(getMsunHeaderUrl()),
+        loadImageAsDataUrl(getMsunFooterUrl())
       ])
     : [null, null];
 

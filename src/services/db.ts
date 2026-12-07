@@ -1278,12 +1278,60 @@ export async function publishTemplateInDb(templateId: string): Promise<ActionPla
   return updated;
 }
 
+export async function setDefaultTemplateInDb(templateId: string): Promise<ActionPlanTemplate | null> {
+  const previousList = getActionPlanTemplates();
+  const target = previousList.find(t => t.id === templateId);
+  if (!target) return null;
+
+  const res = await apiSyncRequest(`/api/templates/${encodeURIComponent(templateId)}/set-default`, {
+    method: 'POST'
+  });
+
+  const now = new Date().toISOString();
+  let updatedList: ActionPlanTemplate[] = previousList
+    .map(t => ({
+      ...t,
+      isDefault: t.id === templateId,
+      status: t.id === templateId ? ('Published' as const) : t.status,
+      updatedAt: t.id === templateId || t.isDefault ? now : t.updatedAt
+    }))
+    .sort((a, b) => (Boolean(b.isDefault) ? 1 : 0) - (Boolean(a.isDefault) ? 1 : 0));
+
+  let savedTpl: ActionPlanTemplate | null = updatedList.find(t => t.id === templateId) || null;
+
+  if (res) {
+    try {
+      const json = await res.json();
+      if (Array.isArray(json?.templates) && json.templates.length > 0) {
+        updatedList = json.templates as ActionPlanTemplate[];
+      }
+      if (json?.data && json.data.id) {
+        savedTpl = json.data as ActionPlanTemplate;
+      }
+    } catch {
+      // Keep optimistic list if response body cannot be parsed
+    }
+  }
+
+  writeLS(LS_TEMPLATES, updatedList);
+  lastSyncTime.value = new Date();
+
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('apmams:templates-updated', { detail: updatedList }));
+  }
+
+  return savedTpl;
+}
+
 export async function deleteTemplateFromDb(templateId: string): Promise<boolean> {
   const previousList = getActionPlanTemplates();
   const target = previousList.find(t => t.id === templateId);
   if (!target) return false;
-  if (target.isDefault || target.id === 'TEMPLATE-MSUN-DEFAULT') {
-    throw new Error('Cannot delete default system template');
+  if (target.isDefault) {
+    throw new Error('Cannot delete the active default system template. Set another template as default first.');
+  }
+  if (previousList.length <= 1) {
+    throw new Error('Cannot delete the last remaining action plan template.');
   }
   const filtered = previousList.filter(t => t.id !== templateId);
   writeLS(LS_TEMPLATES, filtered);

@@ -86,7 +86,12 @@ export class TemplateRepository {
   }
 
   public findAll(): ActionPlanTemplate[] {
-    return Array.from(this.templates.values());
+    return Array.from(this.templates.values()).sort((a, b) => {
+      if (Boolean(a.isDefault) !== Boolean(b.isDefault)) {
+        return a.isDefault ? -1 : 1;
+      }
+      return (a.createdAt || '').localeCompare(b.createdAt || '');
+    });
   }
 
   public findById(id: string): ActionPlanTemplate | undefined {
@@ -217,11 +222,59 @@ export class TemplateRepository {
     return this.save(published);
   }
 
+  public async setDefault(id: string): Promise<ActionPlanTemplate | null> {
+    const existing = this.templates.get(id);
+    if (!existing) return null;
+
+    const previousSnapshot = new Map<string, ActionPlanTemplate>();
+    for (const [k, v] of this.templates.entries()) {
+      previousSnapshot.set(k, { ...v });
+    }
+
+    const now = new Date().toISOString();
+    for (const [k, v] of this.templates.entries()) {
+      if (k === id) {
+        this.templates.set(k, {
+          ...v,
+          isDefault: true,
+          status: 'Published',
+          updatedAt: now
+        });
+      } else if (v.isDefault) {
+        this.templates.set(k, {
+          ...v,
+          isDefault: false,
+          updatedAt: now
+        });
+      }
+    }
+
+    const sql = `
+      UPDATE apmams.action_plan_templates
+      SET is_default = CASE WHEN id = ${sqlEscape(id)} THEN TRUE ELSE FALSE END,
+          status = CASE WHEN id = ${sqlEscape(id)} THEN 'Published' ELSE status END,
+          updated_at = NOW();
+    `;
+
+    try {
+      await executeRawSql(sql);
+    } catch (err: any) {
+      this.templates = previousSnapshot;
+      console.error('[TemplateRepository] DB setDefault failed:', err.message);
+      throw err;
+    }
+
+    return this.templates.get(id) || null;
+  }
+
   public async delete(id: string): Promise<boolean> {
     const existing = this.templates.get(id);
     if (!existing) return false;
-    if (existing.isDefault || id === 'TEMPLATE-MSUN-DEFAULT') {
-      throw new Error('Cannot delete default system template');
+    if (existing.isDefault) {
+      throw new Error('Cannot delete the active default system template. Set another template as default first.');
+    }
+    if (this.templates.size <= 1) {
+      throw new Error('Cannot delete the last remaining action plan template.');
     }
     this.templates.delete(id);
 

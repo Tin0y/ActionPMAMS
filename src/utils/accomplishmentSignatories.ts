@@ -1,3 +1,5 @@
+import { getOfficialSignatoryOption } from '../services/optionsService';
+
 export interface SignatoryDetails {
   name: string;
   position: string;
@@ -137,9 +139,12 @@ export function resolveRecordedBySignatory(
   formRecordedName?: string,
   formRecordedTitle?: string
 ): SignatoryDetails {
-  const rawInput = (formRecordedName || 'Claire Joy Mariquit').trim();
-  const cleanName = cleanPersonName(rawInput) || 'CLAIRE JOY MARIQUIT';
-  const position = (formRecordedTitle || 'Monitoring and Evaluation Personnel').trim();
+  const opt = getOfficialSignatoryOption('ME_ACRPT') || getOfficialSignatoryOption('ME_DAD');
+  const defaultName = (opt?.label || 'Claire Joy Mariquit').trim();
+  const defaultTitle = (opt?.description || 'Monitoring and Evaluation Personnel').trim();
+  const rawInput = (formRecordedName || defaultName).trim();
+  const cleanName = cleanPersonName(rawInput) || cleanPersonName(defaultName) || 'CLAIRE JOY MARIQUIT';
+  const position = (formRecordedTitle || defaultTitle).trim();
 
   return {
     name: cleanName,

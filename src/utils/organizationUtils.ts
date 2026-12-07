@@ -1,4 +1,5 @@
 import { UserRole, UserAccount, StudentOrganization, SystemDropdownOption, Activity, formatUserRole } from '../types';
+import { getEmailDomain } from '../services/optionsService';
 
 export interface SubOrgOption {
   value: string;
@@ -132,6 +133,9 @@ const DEFAULT_CENTRAL_ORG_ROLES = [
 const KNOWN_COLLEGE_CANONICAL_IDS = new Set(['CBIT', 'CELS', 'CFMS', 'CESS']);
 
 function inferDbOrganizationType(org: StudentOrganization, resolvedOrgId: string): 'CENTRAL' | 'COLLEGE' {
+  const explicitType = String(org.type || org.organizationType || '').trim().toUpperCase();
+  if (explicitType === 'CENTRAL') return 'CENTRAL';
+  if (explicitType === 'COLLEGE') return 'COLLEGE';
   if (KNOWN_COLLEGE_CANONICAL_IDS.has(resolvedOrgId)) return 'COLLEGE';
   const natureLower = (org.nature || '').toLowerCase();
   const nameLower = (org.name || '').toLowerCase();
@@ -139,6 +143,38 @@ function inferDbOrganizationType(org: StudentOrganization, resolvedOrgId: string
     return 'COLLEGE';
   }
   return 'CENTRAL';
+}
+
+function resolveOfficerRolesFromOptions(
+  systemOptionsList: SystemDropdownOption[] | undefined,
+  scope: 'college_org' | 'central_org' | 'osd' | 'ovcsas',
+  fallbackRoles: string[]
+): string[] {
+  if (!Array.isArray(systemOptionsList)) {
+    return [...fallbackRoles];
+  }
+  const scoped = systemOptionsList
+    .filter(opt => opt && opt.category === 'officer_role' && opt.isActive !== false)
+    .sort((a, b) => (a.order - b.order) || a.label.localeCompare(b.label))
+    .filter(opt => {
+      const scopes = Array.isArray(opt.metadata?.scopes) ? opt.metadata.scopes : [];
+      if (scopes.length === 0) {
+        return scope === 'college_org' || scope === 'central_org';
+      }
+      return scopes.includes(scope);
+    })
+    .map(opt => (opt.label || opt.value || '').trim())
+    .filter(Boolean);
+
+  if (scoped.length === 0) {
+    return [...fallbackRoles];
+  }
+
+  const deduped = Array.from(new Set(scoped));
+  if (!deduped.some(r => r.toLowerCase() === 'others')) {
+    deduped.push('Others');
+  }
+  return deduped;
 }
 
 function resolveSubOrgOptionsForParent(
@@ -246,16 +282,24 @@ export function buildOrganizationOptions(
         : `${rawName}${inactiveSuffix}`;
 
     if (staticMatch) {
+      const orgType = inferDbOrganizationType(org, canonical || staticMatch.orgId);
       const resolvedSubOrgs = resolveSubOrgOptionsForParent(
         staticMatch.orgId,
         staticMatch.value,
         org.subOrgs,
         systemOptionsList
       );
+      const dynamicRoles = resolveOfficerRolesFromOptions(
+        systemOptionsList,
+        orgType === 'COLLEGE' ? 'college_org' : 'central_org',
+        staticMatch.roles
+      );
       dynamicStudentOrgs.push({
         ...staticMatch,
         orgName: rawName || staticMatch.orgName,
         label: displayLabel,
+        organizationType: orgType,
+        roles: dynamicRoles,
         subOrgs: resolvedSubOrgs
       });
     } else {
@@ -268,6 +312,11 @@ export function buildOrganizationOptions(
         org.subOrgs,
         systemOptionsList
       );
+      const dynamicRoles = resolveOfficerRolesFromOptions(
+        systemOptionsList,
+        orgType === 'COLLEGE' ? 'college_org' : 'central_org',
+        orgType === 'COLLEGE' ? DEFAULT_COLLEGE_ORG_ROLES : DEFAULT_CENTRAL_ORG_ROLES
+      );
       dynamicStudentOrgs.push({
         value: orgValue,
         label: displayLabel,
@@ -275,20 +324,20 @@ export function buildOrganizationOptions(
         orgId: resolvedOrgId,
         orgName: rawName,
         subOrgs: resolvedSubOrgs,
-        roles: orgType === 'COLLEGE' ? [...DEFAULT_COLLEGE_ORG_ROLES] : [...DEFAULT_CENTRAL_ORG_ROLES],
+        roles: dynamicRoles,
         defaultSystemRole: 'ROLE_ORGANIZATION',
         organizationType: orgType
       });
     }
   }
 
-  // Dynamically populate College Dean role options from all college-type organizations
-  // (always retaining the 4 standard MSUN colleges plus any newly added college orgs).
+  // Dynamically populate College Dean role options strictly from active college-type organizations
+  // (Deans only exist when there is a college-based organization for that college).
   const collegeCodes: string[] = [];
   const seenCollegeCodes = new Set<string>();
   const addCollegeCode = (code?: string | null) => {
     const clean = (code || '').trim().toUpperCase();
-    if (!clean || ['COLLEGE', 'ADMIN', 'ALL', 'OSD', 'OVCSAS', 'SSC'].includes(clean)) return;
+    if (!clean || ['COLLEGE', 'ADMIN', 'ALL', 'OSD', 'OVCSAS', 'SSC', 'KAABAG', 'SENSSO', 'SENSO'].includes(clean)) return;
     if (seenCollegeCodes.has(clean)) return;
     seenCollegeCodes.add(clean);
     collegeCodes.push(clean);
@@ -299,16 +348,32 @@ export function buildOrganizationOptions(
       addCollegeCode(canonicalOrgId(orgOpt.orgId || orgOpt.value));
     }
   }
-  for (const known of ['CBIT', 'CELS', 'CESS', 'CFMS']) {
-    addCollegeCode(known);
+  if (collegeCodes.length === 0) {
+    for (const known of ['CBIT', 'CELS', 'CESS', 'CFMS']) {
+      addCollegeCode(known);
+    }
   }
 
   const dynamicOffices = offices.map((office) => {
-    if (office.value !== 'College Dean') return office;
-    return {
-      ...office,
-      roles: [...collegeCodes.map((code) => `${code} Dean`), 'Others']
-    };
+    if (office.value === 'College Dean') {
+      return {
+        ...office,
+        roles: [...collegeCodes.map((code) => `${code} Dean`), 'Others']
+      };
+    }
+    if (office.value === 'OSD') {
+      return {
+        ...office,
+        roles: resolveOfficerRolesFromOptions(systemOptionsList, 'osd', office.roles)
+      };
+    }
+    if (office.value === 'OVCSAS') {
+      return {
+        ...office,
+        roles: resolveOfficerRolesFromOptions(systemOptionsList, 'ovcsas', office.roles)
+      };
+    }
+    return office;
   });
 
   return [...dynamicOffices, ...dynamicStudentOrgs];
@@ -478,8 +543,6 @@ export function detectAccountParentOrgAndRole(
     acc.displayRole === 'SysAd' ||
     acc.selectedRole === 'SysAd' ||
     orgId === 'ADMIN' ||
-    email === 'admin@msunaawan.edu.ph' ||
-    email === 'hazelanne.mapula@msunaawan.edu.ph' ||
     role.includes('admin')
   ) {
     return {
@@ -639,8 +702,6 @@ export const getUserActualOrg = (acc?: UserAccount | null): string => {
     acc.displayRole === 'SysAd' ||
     acc.selectedRole === 'SysAd' ||
     orgId === 'ADMIN' ||
-    acc.email === 'admin@msunaawan.edu.ph' ||
-    acc.email === 'hazelanne.mapula@msunaawan.edu.ph' ||
     role.includes('admin')
   ) {
     return 'Not Affiliated';
@@ -661,8 +722,6 @@ export const getUserParentOrg = (acc?: UserAccount | null): string => {
     acc.displayRole === 'SysAd' ||
     acc.selectedRole === 'SysAd' ||
     orgId === 'ADMIN' ||
-    acc.email === 'admin@msunaawan.edu.ph' ||
-    acc.email === 'hazelanne.mapula@msunaawan.edu.ph' ||
     role.includes('admin')
   ) {
     return 'Not Affiliated';
@@ -696,8 +755,6 @@ export const getAccountDisplayRole = (acc?: UserAccount | null): string => {
     acc.displayRole === 'SysAd' ||
     acc.selectedRole === 'SysAd' ||
     orgId === 'ADMIN' ||
-    email === 'admin@msunaawan.edu.ph' ||
-    email === 'hazelanne.mapula@msunaawan.edu.ph' ||
     role.includes('admin')
   ) {
     return 'SysAd';
@@ -1111,7 +1168,7 @@ export function generateAutoUsernameAndEmail(
 
   return {
     username: uniqueUsername,
-    email: `${uniqueUsername}@msunaawan.edu.ph`
+    email: `${uniqueUsername}@${getEmailDomain()}`
   };
 }
 
