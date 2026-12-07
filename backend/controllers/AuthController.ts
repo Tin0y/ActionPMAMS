@@ -180,7 +180,12 @@ authController.post('/switch-role', async (req: Request, res: Response) => {
   try {
     const token = extractSessionToken(req);
     const targetRole = typeof req.body?.role === 'string' ? req.body.role : '';
-    const result = await authService.switchActiveRole(token, targetRole);
+    const targetOrgId = typeof req.body?.orgId === 'string' ? req.body.orgId : undefined;
+    const targetActualOrg = typeof req.body?.actualOrg === 'string' ? req.body.actualOrg : undefined;
+    const result = await authService.switchActiveRole(token, targetRole, {
+      orgId: targetOrgId,
+      actualOrg: targetActualOrg
+    });
 
     if (!result.ok) {
       return res.status(result.status).json({

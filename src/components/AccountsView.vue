@@ -33,6 +33,7 @@ import {
 import { ORGANIZATIONS, INITIAL_USER_ACCOUNTS } from '../data/initialData';
 import { isCustomAvatarUrl } from '../services/auth';
 import { systemOptions, syncOptionsWithBackend } from '../services/optionsService';
+import { confirmDiscardIfDirty, takeFormSnapshot } from '../services/unsavedGuard';
 import OrgSelectDropdown from './OrgSelectDropdown.vue';
 
 const formatAccountCreatedDate = (dateStr?: string, userEmail?: string): string => {
@@ -297,6 +298,23 @@ const handleCreateAdditionalRoleChange = (idx: number) => {
   delete createErrors.value[`addOrg_${idx}_customRole`];
 };
 
+const createFormInitialSnapshot = ref('');
+const editFormInitialSnapshot = ref('');
+
+const requestCloseCreateAccountModal = () => {
+  const isDirty = takeFormSnapshot(createForm.value) !== createFormInitialSnapshot.value;
+  confirmDiscardIfDirty(isDirty, () => {
+    isCreateModalOpen.value = false;
+  });
+};
+
+const requestCloseEditAccountModal = () => {
+  const isDirty = takeFormSnapshot(editForm.value) !== editFormInitialSnapshot.value;
+  confirmDiscardIfDirty(isDirty, () => {
+    editingAccount.value = null;
+  });
+};
+
 const handleOpenCreate = () => {
   createForm.value = {
     studentId: '',
@@ -315,6 +333,7 @@ const handleOpenCreate = () => {
     confirmPassword: '',
     agreedToTerms: false
   };
+  createFormInitialSnapshot.value = takeFormSnapshot(createForm.value);
   createErrors.value = {};
   showCreatePassword.value = false;
   showCreateConfirmPassword.value = false;
@@ -671,6 +690,7 @@ const handleOpenEdit = (acc: UserAccount) => {
   isEditUsernameManuallyEdited.value = false;
   isEditEmailManuallyEdited.value = false;
   editErrors.value = {};
+  editFormInitialSnapshot.value = takeFormSnapshot(editForm.value);
   isHydratingEditForm = false;
 };
 
@@ -1249,7 +1269,7 @@ const cancelDeactivateAccount = () => {
     <div
       v-if="isCreateModalOpen"
       class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 overflow-y-auto"
-      @click.self="isCreateModalOpen = false"
+      @click.self="requestCloseCreateAccountModal"
     >
       <div class="bg-white rounded-2xl max-w-lg w-full border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[90vh] my-4 animate-in fade-in zoom-in-95 duration-150">
         <!-- Modal Header -->
@@ -1773,7 +1793,7 @@ const cancelDeactivateAccount = () => {
     <div
       v-if="editingAccount"
       class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 overflow-y-auto"
-      @click.self="editingAccount = null"
+      @click.self="requestCloseEditAccountModal"
     >
       <div class="bg-white rounded-2xl max-w-lg w-full border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[90vh] my-4 animate-in fade-in zoom-in-95 duration-150">
         <!-- Modal Header -->
@@ -1999,8 +2019,8 @@ const cancelDeactivateAccount = () => {
             </div>
           </div>
 
-          <!-- Additional Organizations (Only shown when a Student Organization is selected) -->
-          <div v-if="editIsStudentOrg" class="space-y-2.5">
+          <!-- Additional Organizations (Shown when a Student Organization is selected or already has additional orgs) -->
+          <div v-if="editIsStudentOrg || editForm.additionalOrgs.length > 0" class="space-y-2.5">
             <div class="flex items-center justify-between gap-2">
               <div class="min-w-0">
                 <label class="block text-xs font-semibold text-slate-700">

@@ -2,6 +2,7 @@
 import { ref, reactive, computed, watch } from 'vue';
 import { UserAccount, UserRole, formatUserRole } from '../types';
 import { runWithActionLoading } from '../services/actionLoading';
+import { confirmDiscardIfDirty, takeFormSnapshot } from '../services/unsavedGuard';
 import { 
   ArrowLeft, 
   User, 
@@ -37,7 +38,10 @@ import {
   isUserInSubOrg,
   getAccountDisplayRole,
   getUserAssignedRoles,
-  formatRoleLabel
+  getUserSwitchableContexts,
+  isWorkspaceContextActive,
+  formatRoleLabel,
+  type UserWorkspaceContext
 } from '../utils/organizationUtils';
 import { changeCurrentUserPassword, isCustomAvatarUrl } from '../services/auth';
 import { uploadStoredFile, deleteStoredFile } from '../services/fileService';
@@ -56,13 +60,21 @@ const emit = defineEmits<{
   (e: 'close'): void;
   (e: 'logout'): void;
   (e: 'updateProfile', updatedData: Partial<UserAccount>): void;
-  (e: 'switchRole', newRole: UserRole): void;
+  (e: 'switchRole', target: UserRole | { role: UserRole; orgId?: string; actualOrg?: string; label?: string }): void;
 }>();
 
-const handleRoleClick = (role: UserRole) => {
-  const currentRole = props.currentUser?.activeRole || props.currentUser?.role;
-  if (role === currentRole) return;
-  emit('switchRole', role);
+const switchableContexts = computed<UserWorkspaceContext[]>(() =>
+  getUserSwitchableContexts(props.currentUser)
+);
+
+const handleContextClick = (ctx: UserWorkspaceContext) => {
+  if (isWorkspaceContextActive(props.currentUser, ctx)) return;
+  emit('switchRole', {
+    role: ctx.role,
+    orgId: ctx.orgId,
+    actualOrg: ctx.actualOrg,
+    label: ctx.label
+  });
   emit('close');
 };
 
@@ -255,6 +267,32 @@ watch(
   }
 );
 
+const editProfileInitialSnapshot = ref('');
+
+const captureProfileEditSnapshot = () => {
+  editProfileInitialSnapshot.value = takeFormSnapshot({
+    profileForm: { ...profileForm },
+    avatarPreview: avatarPreview.value,
+    securityForm: { ...securityForm }
+  });
+};
+
+const requestCloseProfileModal = () => {
+  if (!isEditing.value) {
+    emit('close');
+    return;
+  }
+  const currentSnapshot = takeFormSnapshot({
+    profileForm: { ...profileForm },
+    avatarPreview: avatarPreview.value,
+    securityForm: { ...securityForm }
+  });
+  confirmDiscardIfDirty(
+    Boolean(editProfileInitialSnapshot.value) && currentSnapshot !== editProfileInitialSnapshot.value,
+    () => emit('close')
+  );
+};
+
 const handleOpenEdit = () => {
   syncUserData();
   isEditing.value = true;
@@ -264,6 +302,7 @@ const handleOpenEdit = () => {
   showCurrentPassword.value = false;
   showNewPassword.value = false;
   showConfirmPassword.value = false;
+  captureProfileEditSnapshot();
 };
 
 const handleCancelEdit = () => {
@@ -608,7 +647,7 @@ const handleUpdatePassword = async () => {
   <div 
     v-if="isOpen" 
     class="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-xs flex justify-center items-center p-2.5 sm:p-4 md:p-6"
-    @click.self="emit('close')"
+    @click.self="requestCloseProfileModal"
   >
     <!-- Hidden native file input for avatar upload -->
     <input
@@ -808,31 +847,31 @@ const handleUpdatePassword = async () => {
               <span class="font-semibold text-slate-800">{{ currentUser?.isActive ? 'Active' : 'Inactive' }}</span>
             </div>
 
-            <!-- All Assigned Roles & Switcher if multiple -->
-            <div v-if="getUserAssignedRoles(currentUser).length > 0" class="pt-1.5 border-t border-slate-100">
+            <!-- All Assigned Organizations & Roles Switcher -->
+            <div v-if="switchableContexts.length > 0" class="pt-1.5 border-t border-slate-100">
               <div class="flex items-center justify-between mb-1.5">
                 <span class="text-[9px] font-black uppercase tracking-wider text-slate-500">
-                  Assigned Roles ({{ getUserAssignedRoles(currentUser).length }})
+                  Assigned Views &amp; Roles ({{ switchableContexts.length }})
                 </span>
-                <span v-if="getUserAssignedRoles(currentUser).length >= 2" class="text-[9px] font-bold text-blue-600">
+                <span v-if="switchableContexts.length >= 2" class="text-[9px] font-bold text-blue-600">
                   Click to switch
                 </span>
               </div>
               <div class="flex flex-wrap gap-1.5">
                 <button
-                  v-for="r in getUserAssignedRoles(currentUser)"
-                  :key="r"
+                  v-for="ctx in switchableContexts"
+                  :key="ctx.key"
                   type="button"
-                  @click="handleRoleClick(r)"
+                  @click="handleContextClick(ctx)"
                   class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-bold border transition-all text-left"
-                  :class="(currentUser?.activeRole || currentUser?.role) === r
+                  :class="isWorkspaceContextActive(currentUser, ctx)
                     ? 'bg-blue-600 border-blue-600 text-white shadow-2xs'
                     : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-blue-50 hover:border-blue-300 hover:text-blue-900 cursor-pointer'"
                 >
-                  <Check v-if="(currentUser?.activeRole || currentUser?.role) === r" class="w-3 h-3 text-white" />
+                  <Check v-if="isWorkspaceContextActive(currentUser, ctx)" class="w-3 h-3 text-white" />
                   <ShieldCheck v-else class="w-3 h-3 text-slate-400" />
-                  <span>{{ formatRoleLabel(r) }}</span>
-                  <span v-if="(currentUser?.activeRole || currentUser?.role) === r" class="text-[8px] uppercase font-black bg-white/20 px-1 py-0.2 rounded text-white ml-0.5">
+                  <span>{{ ctx.label }}</span>
+                  <span v-if="isWorkspaceContextActive(currentUser, ctx)" class="text-[8px] uppercase font-black bg-white/20 px-1 py-0.2 rounded text-white ml-0.5">
                     Active
                   </span>
                 </button>

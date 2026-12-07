@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, watch, computed, nextTick, onUnmounted } from 'vue';
 import { ActivityAccomplishmentForm, AccomplishmentRow, Activity, UserAccount } from '../types';
+import { confirmDiscardIfDirty, takeFormSnapshot } from '../services/unsavedGuard';
 import { 
   X, 
   Award, 
@@ -485,6 +486,18 @@ const discardLocalDraft = () => {
 };
 
 let lastHydratedAccomplishmentKey: string | null = null;
+const initialAccomplishmentSnapshot = ref('');
+
+const requestCloseAccomplishmentModal = () => {
+  if (!isEditable.value) {
+    emit('close');
+    return;
+  }
+  const isDirty =
+    Boolean(initialAccomplishmentSnapshot.value) &&
+    takeFormSnapshot(form.value) !== initialAccomplishmentSnapshot.value;
+  confirmDiscardIfDirty(isDirty, () => emit('close'));
+};
 
 // Sync form values when activity changes or modal opens
 watch(
@@ -492,6 +505,7 @@ watch(
   ([actId, open]) => {
     if (open === false || !actId) {
       lastHydratedAccomplishmentKey = null;
+      initialAccomplishmentSnapshot.value = '';
       return;
     }
     const act = props.activity;
@@ -517,6 +531,7 @@ watch(
           restoredDraftAt.value = draft.savedAt;
           lastAutoSavedAt.value = draft.savedAt;
           nextTick(() => {
+            initialAccomplishmentSnapshot.value = takeFormSnapshot(form.value);
             isHydratingDraft = false;
           });
           return;
@@ -527,6 +542,7 @@ watch(
       lastAutoSavedAt.value = null;
       dbDraftSavedAt.value = null;
       nextTick(() => {
+        initialAccomplishmentSnapshot.value = takeFormSnapshot(form.value);
         isHydratingDraft = false;
       });
     }
@@ -690,7 +706,7 @@ const handleSaveDraft = () => {
     <div
       v-else
       class="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-950/70 backdrop-blur-xs overflow-y-auto"
-      @click.self="emit('close')"
+      @click.self="requestCloseAccomplishmentModal"
     >
       <div class="bg-white rounded-2xl max-w-4xl w-full shadow-2xl border border-slate-200 overflow-hidden my-4 animate-in fade-in zoom-in-95 duration-200 flex flex-col max-h-[92vh]">
         

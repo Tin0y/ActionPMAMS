@@ -40,6 +40,7 @@ import OrgBadge from './OrgBadge.vue';
 import OrganizationProfileModal from './OrganizationProfileModal.vue';
 import AttachmentPreviewModal from './AttachmentPreviewModal.vue';
 import { runWithActionLoading } from '../services/actionLoading';
+import { confirmDiscardIfDirty, takeFormSnapshot } from '../services/unsavedGuard';
 import { getOptionLabelsByCategory, syncOptionsWithBackend } from '../services/optionsService';
 import QuickAddOptionButton from './QuickAddOptionButton.vue';
 import { saveOrganizationToDb, subscribeToOrganizations, notifyOrganizationsUpdated, type Unsubscribe } from '../services/db';
@@ -308,7 +309,28 @@ const manageOrgErrors = ref<Record<string, string>>({});
 const newObjectiveText = ref('');
 const newManageSubOrgText = ref('');
 const manageMemberTabFilter = ref<string>('ALL');
+const manageOrgInitialSnapshot = ref('');
+const createOrgInitialSnapshot = ref('');
 const fileInputRef = ref<HTMLInputElement | null>(null);
+
+const requestCloseManageOrgModal = () => {
+  const isDirty =
+    takeFormSnapshot({
+      org: managingOrg.value,
+      pendingObj: newObjectiveText.value.trim(),
+      pendingSub: newManageSubOrgText.value.trim()
+    }) !== manageOrgInitialSnapshot.value;
+  confirmDiscardIfDirty(isDirty, () => {
+    managingOrg.value = null;
+  });
+};
+
+const requestCloseCreateOrgModal = () => {
+  const isDirty = takeFormSnapshot(createOrgForm.value) !== createOrgInitialSnapshot.value;
+  confirmDiscardIfDirty(isDirty, () => {
+    isCreateModalOpen.value = false;
+  });
+};
 
 const triggerFileInput = () => {
   fileInputRef.value?.click();
@@ -633,26 +655,54 @@ const openManageModal = (org: StudentOrganization) => {
   newObjectiveText.value = '';
   newManageSubOrgText.value = '';
   manageMemberTabFilter.value = 'ALL';
+  manageOrgInitialSnapshot.value = takeFormSnapshot({
+    org: managingOrg.value,
+    pendingObj: '',
+    pendingSub: ''
+  });
 };
 
 const addManageSubOrg = () => {
   if (!managingOrg.value) return;
-  const clean = newManageSubOrgText.value.trim();
-  if (!clean) return;
+  const parts = newManageSubOrgText.value
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean);
+  if (parts.length === 0) return;
   if (!Array.isArray(managingOrg.value.subOrgs)) {
     managingOrg.value.subOrgs = [];
   }
-  const alreadyExists = managingOrg.value.subOrgs.some(s => s.toLowerCase() === clean.toLowerCase());
-  if (alreadyExists) {
-    emit('showToast', 'Duplicate Sub-Organization', `"${clean}" is already listed under ${managingOrg.value.acronym}.`, 'warning');
-    return;
+  const parentLower = (managingOrg.value.acronym || '').trim().toLowerCase();
+  const added: string[] = [];
+  const skipped: string[] = [];
+
+  for (const part of parts) {
+    const lower = part.toLowerCase();
+    const isDup = managingOrg.value.subOrgs.some(s => s.toLowerCase() === lower);
+    if (isDup || lower === parentLower) {
+      skipped.push(part);
+      continue;
+    }
+    managingOrg.value.subOrgs.push(part);
+    added.push(part);
   }
-  if (clean.toLowerCase() === (managingOrg.value.acronym || '').trim().toLowerCase()) {
-    emit('showToast', 'Invalid Sub-Organization', 'Sub-organization name cannot match the parent organization acronym.', 'warning');
-    return;
-  }
-  managingOrg.value.subOrgs.push(clean);
+
   newManageSubOrgText.value = '';
+  if (added.length === 0 && skipped.length > 0) {
+    emit(
+      'showToast',
+      'Sub-Organization Skipped',
+      `"${skipped.join(', ')}" already exists or matches the parent organization acronym.`,
+      'warning'
+    );
+  } else if (skipped.length > 0) {
+    emit(
+      'showToast',
+      'Sub-Organizations Added',
+      `Added ${added.length} sub-organization(s). Skipped duplicate/invalid: ${skipped.join(', ')}.`,
+      'info'
+    );
+  }
 };
 
 const removeManageSubOrg = (idx: number) => {
@@ -1022,22 +1072,48 @@ const openCreateModal = () => {
     attachments: []
   };
   createMemberTabFilter.value = 'ALL';
+  createOrgInitialSnapshot.value = takeFormSnapshot(createOrgForm.value);
   isCreateModalOpen.value = true;
 };
 
 const addCreateSubOrg = () => {
-  const clean = createOrgForm.value.newSubOrgText.trim();
-  if (!clean) return;
-  if (createOrgForm.value.subOrgs.some(s => s.toLowerCase() === clean.toLowerCase())) {
-    emit('showToast', 'Duplicate Sub-Organization', `"${clean}" is already listed.`, 'warning');
-    return;
+  const parts = createOrgForm.value.newSubOrgText
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean);
+  if (parts.length === 0) return;
+
+  const parentLower = createOrgForm.value.acronym.trim().toLowerCase();
+  const added: string[] = [];
+  const skipped: string[] = [];
+
+  for (const part of parts) {
+    const lower = part.toLowerCase();
+    const isDup = createOrgForm.value.subOrgs.some(s => s.toLowerCase() === lower);
+    if (isDup || (parentLower && lower === parentLower)) {
+      skipped.push(part);
+      continue;
+    }
+    createOrgForm.value.subOrgs.push(part);
+    added.push(part);
   }
-  if (createOrgForm.value.acronym.trim() && clean.toLowerCase() === createOrgForm.value.acronym.trim().toLowerCase()) {
-    emit('showToast', 'Invalid Sub-Organization', 'Sub-organization name cannot match the parent organization acronym.', 'warning');
-    return;
-  }
-  createOrgForm.value.subOrgs.push(clean);
+
   createOrgForm.value.newSubOrgText = '';
+  if (added.length === 0 && skipped.length > 0) {
+    emit(
+      'showToast',
+      'Sub-Organization Skipped',
+      `"${skipped.join(', ')}" already exists or matches the parent organization acronym.`,
+      'warning'
+    );
+  } else if (skipped.length > 0) {
+    emit(
+      'showToast',
+      'Sub-Organizations Added',
+      `Added ${added.length} sub-organization(s). Skipped duplicate/invalid: ${skipped.join(', ')}.`,
+      'info'
+    );
+  }
 };
 
 const removeCreateSubOrg = (idx: number) => {
@@ -1463,7 +1539,7 @@ const handleSaveNewOrg = async () => {
     <div
       v-if="managingOrg"
       class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 z-50 overflow-y-auto"
-      @click.self="managingOrg = null"
+      @click.self="requestCloseManageOrgModal"
     >
       <div class="bg-white rounded-2xl max-w-4xl w-full max-h-[92vh] flex flex-col border border-slate-200 shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
         
@@ -1691,7 +1767,7 @@ const handleSaveNewOrg = async () => {
               <input
                 v-model="newManageSubOrgText"
                 type="text"
-                placeholder="e.g., BITS, SYAHR, JPMAP, JMA..."
+                placeholder="e.g., BITS, SYAHR, JPMAP, JMA (separate multiple with commas)"
                 @keydown.enter.prevent="addManageSubOrg"
                 class="flex-1 px-3.5 py-2 text-xs font-semibold border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-600 bg-white"
               />
@@ -1920,7 +1996,7 @@ const handleSaveNewOrg = async () => {
                           v-model="member.subOrg"
                           class="w-full px-2 py-1.5 text-xs font-semibold border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-600 bg-white"
                         >
-                          <option value="">{{ managingOrg.acronym }} (Parent)</option>
+                          <option value="">{{ managingOrg.acronym }} (Executive Council)</option>
                           <option v-for="sub in managingOrg.subOrgs" :key="`opt-m-${sub}`" :value="sub">{{ sub }}</option>
                         </select>
                       </td>
@@ -2151,7 +2227,7 @@ const handleSaveNewOrg = async () => {
     <div
       v-if="isCreateModalOpen"
       class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 z-50 overflow-y-auto"
-      @click.self="isCreateModalOpen = false"
+      @click.self="requestCloseCreateOrgModal"
     >
       <div class="bg-white rounded-2xl max-w-4xl w-full max-h-[92vh] flex flex-col border border-slate-200 shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
         
@@ -2371,7 +2447,7 @@ const handleSaveNewOrg = async () => {
               <input
                 v-model="createOrgForm.newSubOrgText"
                 type="text"
-                placeholder="e.g., BITS, SYAHR, JPMAP..."
+                placeholder="e.g., BITS, SYAHR, JPMAP (separate multiple with commas)"
                 @keydown.enter.prevent="addCreateSubOrg"
                 class="flex-1 px-3.5 py-2 text-xs font-semibold border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-600 bg-white"
               />
@@ -2589,7 +2665,7 @@ const handleSaveNewOrg = async () => {
                           v-model="member.subOrg"
                           class="w-full px-2 py-1.5 text-xs font-semibold border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-indigo-600 bg-white"
                         >
-                          <option value="">{{ createOrgForm.acronym || 'Parent Org' }}</option>
+                          <option value="">{{ createOrgForm.acronym || 'Executive Council' }} (Executive Council)</option>
                           <option v-for="sub in createOrgForm.subOrgs" :key="`opt-c-${sub}`" :value="sub">{{ sub }}</option>
                         </select>
                       </td>

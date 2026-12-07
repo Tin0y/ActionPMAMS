@@ -354,14 +354,19 @@ export async function fetchSessionUser(): Promise<UserAccount | null> {
 }
 
 export async function switchSessionRole(
-  role: UserRole
+  role: UserRole,
+  orgContext?: { orgId?: string; actualOrg?: string }
 ): Promise<{ ok: boolean; status: number; user?: UserAccount; message?: string }> {
   try {
     const res = await fetch('/api/auth/switch-role', {
       method: 'POST',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ role })
+      body: JSON.stringify({
+        role,
+        ...(orgContext?.orgId ? { orgId: orgContext.orgId } : {}),
+        ...(orgContext?.actualOrg ? { actualOrg: orgContext.actualOrg } : {})
+      })
     });
     const payload = await res.json().catch(() => ({}));
     if (!res.ok || !payload.success || !payload.data) {
@@ -371,7 +376,7 @@ export async function switchSessionRole(
       return {
         ok: false,
         status: res.status,
-        message: payload.message || 'Failed to switch active role.'
+        message: payload.message || 'Failed to switch active view.'
       };
     }
     const user = sanitizeUserAccount(payload.data);
@@ -407,8 +412,47 @@ export async function switchSessionRole(
       }
 
       if (u) {
+        // Preserve original primary org metadata on first switch
+        if (!u.primaryOrgId) {
+          u.primaryOrgId = u.orgId;
+          u.primaryOrgName = u.orgName;
+          u.primaryParentOrg = u.parentOrg;
+          u.primarySubOrg = u.subOrg;
+          u.primaryActualOrg = u.actualOrg;
+          u.primaryDisplayRole = u.displayRole;
+          u.primaryRole = u.role;
+          u.primaryCollegeId = u.collegeId;
+        }
         u.role = role;
         u.activeRole = role;
+
+        if (orgContext?.orgId || orgContext?.actualOrg) {
+          const targetOrg = (orgContext.orgId || '').trim().toLowerCase();
+          const targetActual = (orgContext.actualOrg || '').trim().toLowerCase();
+          const matchedAdd = (u.additionalOrganizations || []).find(
+            a =>
+              (!targetOrg || (a.orgId || '').trim().toLowerCase() === targetOrg) &&
+              (!targetActual || (a.actualOrg || '').trim().toLowerCase() === targetActual)
+          );
+          if (matchedAdd) {
+            u.orgId = matchedAdd.orgId;
+            u.orgName = matchedAdd.orgName;
+            u.parentOrg = matchedAdd.parentOrg;
+            u.subOrg = matchedAdd.subOrg;
+            u.actualOrg = matchedAdd.actualOrg;
+            u.displayRole = matchedAdd.displayRole;
+            u.collegeId = matchedAdd.collegeId;
+          } else {
+            u.orgId = u.primaryOrgId;
+            u.orgName = u.primaryOrgName;
+            u.parentOrg = u.primaryParentOrg;
+            u.subOrg = u.primarySubOrg;
+            u.actualOrg = u.primaryActualOrg;
+            u.displayRole = u.primaryDisplayRole;
+            u.collegeId = u.primaryCollegeId;
+          }
+        }
+
         localStorage.setItem('msun_active_session_user', JSON.stringify(u));
         try {
           localStorage.removeItem('msun_pending_auth_user');
@@ -419,7 +463,7 @@ export async function switchSessionRole(
     return {
       ok: false,
       status: 503,
-      message: 'Network error while switching active role.'
+      message: 'Network error while switching active view.'
     };
   }
 }

@@ -1,7 +1,15 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
 import { ModuleType, UserAccount, UserRole, formatUserRole, AppNotification, SentEmail } from '../types';
-import { getAccountDisplayRole, getUserAssignedRoles, formatRoleLabel, normalizeCanonicalRole } from '../utils/organizationUtils';
+import {
+  getAccountDisplayRole,
+  getUserAssignedRoles,
+  getUserSwitchableContexts,
+  isWorkspaceContextActive,
+  formatRoleLabel,
+  normalizeCanonicalRole,
+  type UserWorkspaceContext
+} from '../utils/organizationUtils';
 import { Menu, ChevronDown, Building2, UserCheck, Check, Search, Sparkles, ArrowRight, Bell, User, ShieldCheck, LogOut, Settings } from 'lucide-vue-next';
 import { getOrgTheme } from '../data/initialData';
 import { notificationService } from '../services/notificationService';
@@ -20,7 +28,7 @@ const emit = defineEmits<{
   (e: 'selectModule', module: ModuleType): void;
   (e: 'quickAddActivity'): void;
   (e: 'toggleSidebar'): void;
-  (e: 'switchRole', newRole: UserRole): void;
+  (e: 'switchRole', target: UserRole | { role: UserRole; orgId?: string; actualOrg?: string; label?: string }): void;
   (e: 'logout'): void;
   (e: 'openLanding'): void;
   (e: 'openProfile'): void;
@@ -35,8 +43,12 @@ const assignedRoles = computed<UserRole[]>(() => {
   return getUserAssignedRoles(props.currentUser);
 });
 
-const hasMultipleRoles = computed<boolean>(() => {
-  return assignedRoles.value.length >= 2;
+const switchableContexts = computed<UserWorkspaceContext[]>(() => {
+  return getUserSwitchableContexts(props.currentUser);
+});
+
+const hasMultipleContexts = computed<boolean>(() => {
+  return switchableContexts.value.length >= 2;
 });
 
 const currentActiveRole = computed<string>(() => {
@@ -44,8 +56,29 @@ const currentActiveRole = computed<string>(() => {
   return normalizeCanonicalRole(raw) || raw;
 });
 
-const handleRoleSwitch = (newRole: UserRole) => {
-  emit('switchRole', newRole);
+const currentActiveContext = computed<UserWorkspaceContext | undefined>(() => {
+  return switchableContexts.value.find(ctx => isWorkspaceContextActive(props.currentUser, ctx)) || switchableContexts.value[0];
+});
+
+const activeHeaderSubtitle = computed<string>(() => {
+  const ctx = currentActiveContext.value;
+  if (ctx && ctx.actualOrg && !['ADMIN', 'ALL', 'COLLEGE', 'NOT AFFILIATED'].includes(ctx.actualOrg.toUpperCase())) {
+    return `${ctx.actualOrg} • ${ctx.displayRole}`;
+  }
+  return formatRoleLabel(currentActiveRole.value);
+});
+
+const handleContextSwitch = (ctx: UserWorkspaceContext) => {
+  if (isWorkspaceContextActive(props.currentUser, ctx)) {
+    isUserMenuOpen.value = false;
+    return;
+  }
+  emit('switchRole', {
+    role: ctx.role,
+    orgId: ctx.orgId,
+    actualOrg: ctx.actualOrg,
+    label: ctx.label
+  });
   isUserMenuOpen.value = false;
 };
 const notifications = ref<AppNotification[]>(notificationService.getNotifications(props.currentUser));
@@ -281,8 +314,8 @@ onUnmounted(() => {
               <h4 class="font-extrabold text-white text-sm tracking-tight truncate max-w-[140px]">
                 {{ currentUser?.name ? (currentUser.name.split(' ')[0] || 'User') : 'User' }}
               </h4>
-              <p class="text-xs text-blue-200/80 font-medium truncate max-w-[140px]">
-                {{ formatRoleLabel(currentActiveRole) }}
+              <p class="text-xs text-blue-200/80 font-medium truncate max-w-[160px]" :title="activeHeaderSubtitle">
+                {{ activeHeaderSubtitle }}
               </p>
             </div>
 
@@ -320,12 +353,18 @@ onUnmounted(() => {
               </div>
             </div>
 
-            <!-- Current Active Role Banner -->
+            <!-- Current Active Role & Organization Banner -->
             <div class="px-4 py-2.5 bg-blue-50/60 border-b border-blue-100 flex items-center justify-between gap-2">
               <div class="min-w-0">
-                <span class="text-[10px] uppercase font-black text-blue-600 tracking-wider block">Active Role</span>
+                <span class="text-[10px] uppercase font-black text-blue-600 tracking-wider block">Active View</span>
                 <span class="text-xs font-black text-blue-950 truncate block">
-                  {{ formatRoleLabel(currentActiveRole) }}
+                  {{ currentActiveContext?.label || formatRoleLabel(currentActiveRole) }}
+                </span>
+                <span
+                  v-if="currentActiveContext && currentActiveContext.label !== currentActiveContext.subtitle"
+                  class="text-[10px] font-semibold text-blue-700/80 truncate block"
+                >
+                  {{ currentActiveContext.subtitle }}
                 </span>
               </div>
               <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-blue-600 text-white shrink-0 shadow-2xs">
@@ -333,40 +372,48 @@ onUnmounted(() => {
               </span>
             </div>
 
-            <!-- ========================================================= -->
-            <!-- SWITCH ROLE SECTION: Only shown if user has >= 2 roles   -->
-            <!-- ========================================================= -->
-            <div v-if="hasMultipleRoles" class="border-b border-slate-100">
+            <!-- ========================================================================= -->
+            <!-- SWITCH VIEW / ORGANIZATION / ROLE SECTION (>= 2 assigned orgs or roles)  -->
+            <!-- ========================================================================= -->
+            <div v-if="hasMultipleContexts" class="border-b border-slate-100">
               <div class="px-4 py-2 bg-slate-100/70 flex items-center justify-between">
                 <div class="flex items-center gap-1.5 text-slate-700">
                   <ShieldCheck class="w-3.5 h-3.5 text-blue-600" />
-                  <span class="text-[11px] font-black uppercase tracking-wider text-slate-600">Switch Active Role</span>
+                  <span class="text-[11px] font-black uppercase tracking-wider text-slate-600">Switch Organization / Role</span>
                 </div>
                 <span class="text-[10px] font-bold px-1.5 py-0.2 rounded bg-white text-slate-600 border border-slate-200">
-                  {{ assignedRoles.length }} Roles
+                  {{ switchableContexts.length }} Views
                 </span>
               </div>
 
-              <div class="p-2 space-y-1 max-h-48 overflow-y-auto">
+              <div class="p-2 space-y-1 max-h-56 overflow-y-auto">
                 <button
-                  v-for="role in assignedRoles"
-                  :key="role"
+                  v-for="ctx in switchableContexts"
+                  :key="ctx.key"
                   type="button"
-                  @click="handleRoleSwitch(role)"
-                  class="w-full text-left px-3 py-2 rounded-xl transition-all flex items-center justify-between gap-2 cursor-pointer text-xs"
-                  :class="role === currentActiveRole 
+                  @click="handleContextSwitch(ctx)"
+                  class="w-full text-left px-3 py-2 rounded-xl transition-all flex items-center justify-between gap-2 cursor-pointer text-xs group"
+                  :class="isWorkspaceContextActive(currentUser, ctx)
                     ? 'bg-blue-50 border border-blue-200 text-blue-950 font-bold cursor-default' 
                     : 'text-slate-700 hover:bg-slate-100 hover:text-slate-950 font-medium'"
                 >
                   <div class="flex items-center gap-2 min-w-0">
                     <span
                       class="w-2 h-2 rounded-full shrink-0"
-                      :class="role === currentActiveRole ? 'bg-blue-600 ring-2 ring-blue-300' : 'bg-slate-300'"
+                      :class="isWorkspaceContextActive(currentUser, ctx) ? 'bg-blue-600 ring-2 ring-blue-300' : 'bg-slate-300'"
                     ></span>
-                    <span class="truncate">{{ formatRoleLabel(role) }}</span>
+                    <div class="min-w-0">
+                      <span class="truncate block leading-tight">{{ ctx.label }}</span>
+                      <span
+                        v-if="ctx.label !== ctx.subtitle"
+                        class="text-[10px] text-slate-500 font-medium truncate block leading-tight mt-0.5"
+                      >
+                        {{ ctx.subtitle }}
+                      </span>
+                    </div>
                   </div>
 
-                  <span v-if="role === currentActiveRole" class="inline-flex items-center gap-1 text-[10px] font-extrabold text-blue-700 shrink-0">
+                  <span v-if="isWorkspaceContextActive(currentUser, ctx)" class="inline-flex items-center gap-1 text-[10px] font-extrabold text-blue-700 shrink-0">
                     <Check class="w-3 h-3 text-blue-600" />
                     <span>Active</span>
                   </span>

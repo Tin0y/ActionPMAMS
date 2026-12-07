@@ -317,6 +317,14 @@ export interface UserAccount {
   collegeId?: string;
   organizationType?: OrganizationType;
   additionalOrganizations?: AdditionalOrgAffiliation[];
+  primaryOrgId?: string;
+  primaryOrgName?: string;
+  primaryParentOrg?: string;
+  primarySubOrg?: string;
+  primaryActualOrg?: string;
+  primaryDisplayRole?: string;
+  primaryRole?: UserRole;
+  primaryCollegeId?: string;
   mustChangePassword?: boolean;
   lastActive?: string;
   createdDate?: string;

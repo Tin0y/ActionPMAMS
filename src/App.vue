@@ -85,6 +85,7 @@ import LandingPageView from './components/LandingPageView.vue';
 import ProfileSettingsModal from './components/ProfileSettingsModal.vue';
 import EmailInboxModal from './components/EmailInboxModal.vue';
 import CreationLoadingModal from './components/CreationLoadingModal.vue';
+import UnsavedChangesModal from './components/UnsavedChangesModal.vue';
 import ToastContainer, { ToastMessage } from './components/Toast.vue';
 import { notificationService } from './services/notificationService';
 import { actionLoadingState, runWithActionLoading } from './services/actionLoading';
@@ -1685,17 +1686,27 @@ const handleContinueAsUser = async (account: UserAccount) => {
   }
 };
 
-const handleSwitchRole = async (newRole: UserRole) => {
+const handleSwitchRole = async (
+  target: UserRole | { role: UserRole; orgId?: string; actualOrg?: string; label?: string }
+) => {
   if (!currentUser.value) return;
+  const newRole = typeof target === 'string' ? target : target.role;
+  const targetOrgId = typeof target === 'string' ? undefined : target.orgId;
+  const targetActualOrg = typeof target === 'string' ? undefined : target.actualOrg;
+  const targetLabel = typeof target === 'string' ? formatRoleLabel(newRole) : (target.label || formatRoleLabel(newRole));
+
   const assigned = getUserAssignedRoles(currentUser.value);
   if (!assigned.includes(newRole)) {
     addToast('Access Denied', `You are not assigned to the role: ${formatRoleLabel(newRole)}.`, 'warning');
     return;
   }
 
-  const res = await switchSessionRole(newRole);
+  const res = await switchSessionRole(newRole, {
+    orgId: targetOrgId,
+    actualOrg: targetActualOrg
+  });
   if (!res.ok || !res.user) {
-    addToast('Role Switch Failed', res.message || 'Unable to switch active role.', 'warning');
+    addToast('Switch Failed', res.message || 'Unable to switch active organization or role.', 'warning');
     return;
   }
 
@@ -1710,6 +1721,11 @@ const handleSwitchRole = async (newRole: UserRole) => {
 
   const targetModule = getInitialModule(res.user);
   currentModule.value = targetModule;
+  if (res.user.orgId && !['ADMIN', 'COLLEGE', 'ALL'].includes(res.user.orgId.toUpperCase())) {
+    selectedOrgFilter.value = res.user.orgId as OrgId;
+  } else {
+    selectedOrgFilter.value = 'ALL';
+  }
   currentTab.value = 'dashboard';
   currentApprovalTab.value = 'dashboard';
   currentAdminTab.value = 'dashboard';
@@ -1756,8 +1772,8 @@ const handleSwitchRole = async (newRole: UserRole) => {
   }
 
   addToast(
-    'Role Switched',
-    `Switched active role to ${formatRoleLabel(newRole)}. Workspace refreshed.`,
+    'View Switched',
+    `Switched active workspace to ${targetLabel}.`,
     'success'
   );
 };
@@ -2344,6 +2360,9 @@ const handleOpenLandingRequested = () => {
       :message="actionLoadingState.message"
       :tone="actionLoadingState.tone"
     />
+
+    <!-- Global Unsaved Changes Confirmation Modal -->
+    <UnsavedChangesModal />
 
     <!-- Floating Immediate Feedback Toasts -->
     <ToastContainer :toasts="toasts" @dismiss="removeToast" />

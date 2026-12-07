@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onUnmounted } from 'vue';
 import { Activity, OrgId, UserAccount } from '../types';
+import { confirmDiscardIfDirty, takeFormSnapshot } from '../services/unsavedGuard';
 import { 
   X, 
   CheckCircle2, 
@@ -161,10 +162,36 @@ const discardLocalDraft = () => {
   });
 };
 
+const initialActivitySnapshot = ref('');
+
+const captureActivitySnapshot = () =>
+  takeFormSnapshot({
+    timeframe: timeframe.value,
+    programActivity: programActivity.value,
+    strategicObjectives: strategicObjectives.value,
+    expectedOutput: expectedOutput.value,
+    office: office.value,
+    lineItemBudget: lineItemBudget.value,
+    amount: amount.value,
+    totalBudget: totalBudget.value,
+    fundSource: fundSource.value,
+    personAssigned: personAssigned.value,
+    fiscalYear: fiscalYear.value,
+    venue: venue.value
+  });
+
+const requestCloseAddActivityModal = () => {
+  const isDirty = Boolean(initialActivitySnapshot.value) && captureActivitySnapshot() !== initialActivitySnapshot.value;
+  confirmDiscardIfDirty(isDirty, () => emit('close'));
+};
+
 watch(
   () => props.isOpen,
   (open) => {
-    if (!open) return;
+    if (!open) {
+      initialActivitySnapshot.value = '';
+      return;
+    }
     const saved = loadLocalDraft<AddActivityDraftPayload>(draftKey.value);
     if (saved?.data) {
       isHydratingDraft = true;
@@ -184,11 +211,15 @@ watch(
       restoredDraftAt.value = saved.savedAt;
       lastAutoSavedAt.value = saved.savedAt;
       nextTick(() => {
+        initialActivitySnapshot.value = captureActivitySnapshot();
         isHydratingDraft = false;
       });
     } else {
       restoredDraftAt.value = null;
       lastAutoSavedAt.value = null;
+      nextTick(() => {
+        initialActivitySnapshot.value = captureActivitySnapshot();
+      });
     }
   },
   { immediate: true }
@@ -388,6 +419,7 @@ const handleSubmit = () => {
   <div
     v-if="isOpen"
     class="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto"
+    @click.self="requestCloseAddActivityModal"
   >
     <div class="bg-white rounded-2xl max-w-3xl w-full p-5 sm:p-7 shadow-2xl border border-slate-200 my-6 animate-in fade-in zoom-in-95 duration-200">
       

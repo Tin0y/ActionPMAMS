@@ -5,6 +5,7 @@ import { OPTION_CATEGORIES, saveDropdownOption } from '../services/optionsServic
 import { INITIAL_ORGANIZATIONS } from '../data/initialData';
 import { X, Plus, Check, AlertCircle, Building2 } from 'lucide-vue-next';
 import { runWithActionLoading } from '../services/actionLoading';
+import { confirmDiscardIfDirty, takeFormSnapshot } from '../services/unsavedGuard';
 
 const props = defineProps<{
   isOpen: boolean;
@@ -44,6 +45,24 @@ const resolvedCategoryName = computed(() => {
   return found ? found.name : selectedCategory.value;
 });
 
+const initialOptionSnapshot = ref('');
+
+const captureOptionSnapshot = () =>
+  takeFormSnapshot({
+    selectedCategory: selectedCategory.value,
+    parentOrgId: parentOrgId.value,
+    label: label.value,
+    value: value.value,
+    description: description.value,
+    order: order.value,
+    isActive: isActive.value
+  });
+
+const requestCloseOptionModal = () => {
+  const isDirty = Boolean(initialOptionSnapshot.value) && captureOptionSnapshot() !== initialOptionSnapshot.value;
+  confirmDiscardIfDirty(isDirty, () => emit('close'));
+};
+
 watch(
   () => props.isOpen,
   (open) => {
@@ -66,6 +85,7 @@ watch(
         order.value = 1;
         isActive.value = true;
       }
+      initialOptionSnapshot.value = captureOptionSnapshot();
       nextTick(() => {
         nameInputRef.value?.focus();
       });
@@ -110,11 +130,66 @@ const handleSave = async () => {
   isSubmitting.value = true;
   errorMessage.value = '';
 
+  // Support comma-separated bulk entry when creating new Sub-Organizations
+  const subOrgBatch = !isEditing.value && isSubOrgCategory.value
+    ? Array.from(
+        new Set(
+          cleanLabel
+            .split(',')
+            .map(s => s.trim())
+            .filter(Boolean)
+        )
+      )
+    : [];
+
   try {
+    if (subOrgBatch.length > 1) {
+      let lastSaved: SystemDropdownOption | null = null;
+      const baseOrder = Number(order.value) || 1;
+      await runWithActionLoading(
+        {
+          title: 'Creating Sub-Organizations...',
+          itemName: `${subOrgBatch.length} Sub-Organizations`,
+          message: 'Saving all sub-organizations to the database. Please wait...',
+          tone: 'blue'
+        },
+        async () => {
+          for (let i = 0; i < subOrgBatch.length; i++) {
+            const subName = subOrgBatch[i];
+            try {
+              lastSaved = await saveDropdownOption({
+                category: selectedCategory.value as SystemOptionCategory,
+                label: subName,
+                value: subName,
+                description: description.value.trim(),
+                order: baseOrder + i,
+                isActive: isActive.value,
+                isSystemProtected: false,
+                metadata
+              });
+            } catch (itemErr: any) {
+              if (!String(itemErr?.message || '').toLowerCase().includes('already exists')) {
+                throw itemErr;
+              }
+            }
+          }
+        }
+      );
+
+      if (lastSaved) {
+        emit('saved', lastSaved);
+      }
+      emit('close');
+      return;
+    }
+
+    const singleLabel = subOrgBatch.length === 1 ? subOrgBatch[0] : cleanLabel;
+    const singleValue = subOrgBatch.length === 1 ? subOrgBatch[0] : resolvedValue;
+
     const saved = await runWithActionLoading(
       {
         title: isEditing.value ? 'Saving Option...' : 'Creating Option...',
-        itemName: cleanLabel,
+        itemName: singleLabel,
         message: isEditing.value
           ? 'Updating option changes in the database. Please wait...'
           : 'Saving the new option to the database so it becomes available across all forms. Please wait...',
@@ -124,8 +199,8 @@ const handleSave = async () => {
         saveDropdownOption({
           id: props.editOption?.id,
           category: selectedCategory.value as SystemOptionCategory,
-          label: cleanLabel,
-          value: resolvedValue,
+          label: singleLabel,
+          value: singleValue,
           description: description.value.trim(),
           order: Number(order.value) || 1,
           isActive: isActive.value,
@@ -145,7 +220,11 @@ const handleSave = async () => {
 </script>
 
 <template>
-  <div v-if="isOpen && !isSubmitting" class="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150">
+  <div
+    v-if="isOpen && !isSubmitting"
+    class="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150"
+    @click.self="requestCloseOptionModal"
+  >
     <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden border border-slate-200 animate-in zoom-in-95 duration-150">
       
       <!-- Modal Header -->
@@ -227,9 +306,12 @@ const handleSave = async () => {
             required
             v-model="label"
             @input="onLabelInput"
-            placeholder="e.g. External Sponsorship / Science Complex"
+            :placeholder="isSubOrgCategory && !isEditing ? 'e.g. BITS, SYAHR, JPMAP, JMA (comma-separated for multiple)' : 'e.g. External Sponsorship / Science Complex'"
             class="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 bg-white"
           />
+          <p v-if="isSubOrgCategory && !isEditing" class="text-[10px] text-indigo-700 mt-1 font-medium">
+            Tip: Separate multiple sub-organizations with commas to add them all at once.
+          </p>
         </div>
 
         <!-- Optional Description -->

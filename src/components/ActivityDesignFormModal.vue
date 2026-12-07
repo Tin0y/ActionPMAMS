@@ -12,6 +12,7 @@ import {
   Organization
 } from '../types';
 import { getOptionLabelsByCategory } from '../services/optionsService';
+import { confirmDiscardIfDirty, takeFormSnapshot } from '../services/unsavedGuard';
 import QuickAddOptionButton from './QuickAddOptionButton.vue';
 import { ORGANIZATIONS, isCollegeOrg } from '../data/initialData';
 import { isSameOrg, resolveActiveStudentOrganizations } from '../utils/organizationUtils';
@@ -435,12 +436,24 @@ const discardLocalDraft = () => {
   });
 };
 
+const initialDadSnapshot = ref('');
+
+const requestCloseDadModal = () => {
+  if (isFormReadOnly.value) {
+    emit('close');
+    return;
+  }
+  const isDirty = Boolean(initialDadSnapshot.value) && takeFormSnapshot(form.value) !== initialDadSnapshot.value;
+  confirmDiscardIfDirty(isDirty, () => emit('close'));
+};
+
 watch(
   [() => props.activity?.id, () => props.isOpen],
   ([actId, open], [_prevId, prevOpen]) => {
     if (!open || !props.activity) {
       if (!open) {
         lastHydratedActivityKey = null;
+        initialDadSnapshot.value = '';
       }
       return;
     }
@@ -468,6 +481,7 @@ watch(
         restoredDraftAt.value = draft.savedAt;
         lastAutoSavedAt.value = draft.savedAt;
         nextTick(() => {
+          initialDadSnapshot.value = takeFormSnapshot(form.value);
           isHydratingDraft = false;
         });
         return;
@@ -477,6 +491,7 @@ watch(
     lastAutoSavedAt.value = null;
     dbDraftSavedAt.value = null;
     nextTick(() => {
+      initialDadSnapshot.value = takeFormSnapshot(form.value);
       isHydratingDraft = false;
     });
   },
@@ -906,7 +921,7 @@ const handleSaveDraft = () => {
     <div
       v-else
       class="fixed inset-0 z-[70] flex items-center justify-center p-2 sm:p-4 bg-slate-950/70 backdrop-blur-xs overflow-y-auto"
-      @click.self="emit('close')"
+      @click.self="requestCloseDadModal"
     >
       <div class="bg-white rounded-2xl max-w-4xl w-full shadow-2xl border border-slate-200 overflow-hidden my-4 animate-in fade-in zoom-in-95 duration-200 flex flex-col max-h-[92vh]">
         

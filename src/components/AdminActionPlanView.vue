@@ -11,6 +11,7 @@ import {
   OrganizationFiscalYearPlan,
   StudentOrganization
 } from '../types';
+import { confirmDiscardIfDirty, takeFormSnapshot } from '../services/unsavedGuard';
 import { 
   ORGANIZATIONS, 
   DEFAULT_MSUN_ACTION_PLAN_TEMPLATE,
@@ -759,6 +760,56 @@ const isSavingTemplate = ref(false);
 const isCreatingTemplate = ref(false);
 const creatingTemplateId = ref<string | null>(null);
 const creatingTemplateName = ref('');
+
+const fyFormInitialSnapshot = ref('');
+const newColumnInitialSnapshot = ref('');
+const newTemplateInitialSnapshot = ref('');
+
+watch(isCreateFyModalOpen, (open) => {
+  if (open) {
+    nextTick(() => {
+      fyFormInitialSnapshot.value = takeFormSnapshot(fyForm.value);
+    });
+  }
+});
+
+watch(isAddColumnModalOpen, (open) => {
+  if (open) {
+    nextTick(() => {
+      newColumnInitialSnapshot.value = takeFormSnapshot(newColumnForm.value);
+    });
+  }
+});
+
+watch(isCreateTemplateModalOpen, (open) => {
+  if (open) {
+    nextTick(() => {
+      newTemplateInitialSnapshot.value = takeFormSnapshot(newTemplateForm.value);
+    });
+  }
+});
+
+const requestCloseFyModal = () => {
+  const isDirty = Boolean(fyFormInitialSnapshot.value) && takeFormSnapshot(fyForm.value) !== fyFormInitialSnapshot.value;
+  confirmDiscardIfDirty(isDirty, () => {
+    isCreateFyModalOpen.value = false;
+  });
+};
+
+const requestCloseAddColumnModal = () => {
+  const isDirty = Boolean(newColumnInitialSnapshot.value) && takeFormSnapshot(newColumnForm.value) !== newColumnInitialSnapshot.value;
+  confirmDiscardIfDirty(isDirty, () => {
+    isAddColumnModalOpen.value = false;
+  });
+};
+
+const requestCloseCreateTemplateModal = () => {
+  if (isSavingTemplate.value) return;
+  const isDirty = Boolean(newTemplateInitialSnapshot.value) && takeFormSnapshot(newTemplateForm.value) !== newTemplateInitialSnapshot.value;
+  confirmDiscardIfDirty(isDirty, () => {
+    isCreateTemplateModalOpen.value = false;
+  });
+};
 
 const newTemplateForm = ref<{
   name: string;
@@ -2605,7 +2656,7 @@ const previewTotalBudget = computed(() => {
     <div
       v-if="isCreateFyModalOpen"
       class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 overflow-y-auto"
-      @click.self="isCreateFyModalOpen = false"
+      @click.self="requestCloseFyModal"
     >
       <div class="bg-white rounded-2xl max-w-lg w-full border border-slate-200 shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
         <div class="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50/80">
@@ -2778,7 +2829,7 @@ const previewTotalBudget = computed(() => {
     <div
       v-if="isAddColumnModalOpen"
       class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 overflow-y-auto"
-      @click.self="isAddColumnModalOpen = false"
+      @click.self="requestCloseAddColumnModal"
     >
       <div class="bg-white rounded-2xl max-w-md w-full border border-slate-200 shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
         <div class="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50/80">
@@ -2878,7 +2929,7 @@ const previewTotalBudget = computed(() => {
     <div
       v-if="isCreateTemplateModalOpen"
       class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 overflow-y-auto"
-      @click.self="!isSavingTemplate && (isCreateTemplateModalOpen = false)"
+      @click.self="requestCloseCreateTemplateModal"
     >
       <div class="bg-white rounded-2xl max-w-md w-full border border-slate-200 shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
         <div class="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50/80">

@@ -128,6 +128,8 @@ export async function initPostgresDatabase(): Promise<void> {
       last_active_at timestamptz DEFAULT CURRENT_TIMESTAMP
     );
     ALTER TABLE apmams.user_sessions ADD COLUMN IF NOT EXISTS last_active_at timestamptz DEFAULT CURRENT_TIMESTAMP;
+    ALTER TABLE apmams.user_sessions ADD COLUMN IF NOT EXISTS active_org_id varchar(100);
+    ALTER TABLE apmams.user_sessions ADD COLUMN IF NOT EXISTS active_actual_org varchar(150);
     CREATE INDEX IF NOT EXISTS idx_user_sessions_user ON apmams.user_sessions(app_user_id);
     CREATE INDEX IF NOT EXISTS idx_user_sessions_expires ON apmams.user_sessions(expires_at);
     CREATE INDEX IF NOT EXISTS idx_user_sessions_last_active ON apmams.user_sessions(last_active_at);

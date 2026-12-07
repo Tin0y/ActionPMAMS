@@ -181,7 +181,7 @@ function resolveSubOrgOptionsForParent(
       }
       if (names.length === 0) return undefined;
       return [
-        { value: parentAcronym, label: `${parentAcronym} (Parent Organization)` },
+        { value: parentAcronym, label: `${parentAcronym} (Executive Council)` },
         ...names.map(n => ({ value: n, label: n }))
       ];
     }
@@ -195,7 +195,7 @@ function resolveSubOrgOptionsForParent(
 
   if (names.length === 0) return undefined;
   return [
-    { value: parentAcronym, label: `${parentAcronym} (Parent Organization)` },
+    { value: parentAcronym, label: `${parentAcronym} (Executive Council)` },
     ...names.map(n => ({ value: n, label: n }))
   ];
 }
@@ -1168,4 +1168,139 @@ export function resolveActiveStudentOrganizations(
 
   return result;
 }
+
+export interface UserWorkspaceContext {
+  key: string;
+  role: UserRole;
+  orgId: string;
+  actualOrg: string;
+  parentOrg?: string;
+  subOrg?: string;
+  orgName?: string;
+  collegeId?: string;
+  displayRole: string;
+  label: string;
+  subtitle: string;
+  isPrimary: boolean;
+}
+
+/**
+ * Returns every distinct Role + Organization workspace view a user can switch between
+ * (primary affiliation, all additionalOrganizations, plus any extra standalone system roles).
+ * Works consistently across Student Organization Officers, Advisers, Deans, OSD, OVCSAS, and SysAd.
+ */
+export function getUserSwitchableContexts(user?: UserAccount | null): UserWorkspaceContext[] {
+  if (!user) return [];
+
+  const contexts: UserWorkspaceContext[] = [];
+  const seenKeys = new Set<string>();
+
+  const pushContext = (ctx: Omit<UserWorkspaceContext, 'key'>) => {
+    const canonRole = normalizeCanonicalRole(ctx.role) || ctx.role;
+    const orgKey = (ctx.orgId || '').trim().toUpperCase();
+    const actualKey = (ctx.actualOrg || ctx.orgId || '').trim().toUpperCase();
+    const key = `${canonRole}::${orgKey}::${actualKey}`;
+    if (seenKeys.has(key)) return;
+    seenKeys.add(key);
+    contexts.push({
+      ...ctx,
+      role: canonRole,
+      key
+    });
+  };
+
+  // 1. Primary organization + role affiliation
+  const pRole = normalizeCanonicalRole(user.primaryRole || user.role) || (user.primaryRole || user.role);
+  const pOrgId = (user.primaryOrgId ?? user.orgId ?? '').trim();
+  const pParentOrg = (user.primaryParentOrg ?? user.parentOrg ?? pOrgId).trim();
+  const pActualOrg = (user.primaryActualOrg ?? user.actualOrg ?? pParentOrg ?? pOrgId).trim();
+  const pSubOrg = user.primarySubOrg ?? user.subOrg;
+  const pDisplayRole = (user.primaryDisplayRole ?? user.displayRole ?? formatRoleLabel(pRole)).trim();
+  const pHasRealOrg = Boolean(pActualOrg) && !['ADMIN', 'ALL', 'COLLEGE', 'NOT AFFILIATED'].includes(pActualOrg.toUpperCase());
+
+  pushContext({
+    role: pRole,
+    orgId: pOrgId,
+    actualOrg: pActualOrg,
+    parentOrg: pParentOrg,
+    subOrg: pSubOrg,
+    orgName: user.primaryOrgName ?? user.orgName,
+    collegeId: user.primaryCollegeId ?? user.collegeId,
+    displayRole: pDisplayRole,
+    label: pHasRealOrg ? `${pActualOrg} — ${pDisplayRole}` : formatRoleLabel(pRole),
+    subtitle: formatRoleLabel(pRole),
+    isPrimary: true
+  });
+
+  // 2. Additional organization affiliations
+  if (Array.isArray(user.additionalOrganizations)) {
+    for (const aff of user.additionalOrganizations) {
+      if (!aff || !aff.orgId) continue;
+      const aRole = normalizeCanonicalRole(aff.systemRole) || aff.systemRole || 'ROLE_ORGANIZATION';
+      const aActual = (aff.actualOrg || aff.parentOrg || aff.orgId).trim();
+      const aDisplay = (aff.displayRole || aff.customRole || aff.selectedRole || formatRoleLabel(aRole)).trim();
+      pushContext({
+        role: aRole,
+        orgId: aff.orgId.trim(),
+        actualOrg: aActual,
+        parentOrg: aff.parentOrg,
+        subOrg: aff.subOrg,
+        orgName: aff.orgName,
+        collegeId: aff.collegeId,
+        displayRole: aDisplay,
+        label: `${aActual} — ${aDisplay}`,
+        subtitle: formatRoleLabel(aRole),
+        isPrimary: false
+      });
+    }
+  }
+
+  // 3. Any additional standalone system roles not already covered above (e.g., OSD + SysAd)
+  const assignedRoles = getUserAssignedRoles(user);
+  for (const r of assignedRoles) {
+    const canon = normalizeCanonicalRole(r) || r;
+    const alreadyHasRole = contexts.some(c => (normalizeCanonicalRole(c.role) || c.role) === canon);
+    if (!alreadyHasRole) {
+      pushContext({
+        role: canon,
+        orgId: pOrgId,
+        actualOrg: pActualOrg,
+        parentOrg: pParentOrg,
+        subOrg: pSubOrg,
+        orgName: user.primaryOrgName ?? user.orgName,
+        collegeId: user.primaryCollegeId ?? user.collegeId,
+        displayRole: formatRoleLabel(canon),
+        label: formatRoleLabel(canon),
+        subtitle: pHasRealOrg ? pActualOrg : 'System Role',
+        isPrimary: false
+      });
+    }
+  }
+
+  return contexts;
+}
+
+/**
+ * Checks whether a given workspace context matches the user's currently active role & organization.
+ */
+export function isWorkspaceContextActive(
+  user: UserAccount | null | undefined,
+  ctx: UserWorkspaceContext
+): boolean {
+  if (!user) return false;
+  const activeRole = normalizeCanonicalRole(user.activeRole || user.role) || (user.activeRole || user.role);
+  const ctxRole = normalizeCanonicalRole(ctx.role) || ctx.role;
+  if (activeRole !== ctxRole) return false;
+
+  const userOrg = (user.orgId || '').trim().toLowerCase();
+  const ctxOrg = (ctx.orgId || '').trim().toLowerCase();
+  const userActual = (user.actualOrg || user.parentOrg || user.orgId || '').trim().toLowerCase();
+  const ctxActual = (ctx.actualOrg || ctx.orgId || '').trim().toLowerCase();
+
+  if (ctxActual && userActual) {
+    return userActual === ctxActual && (!ctxOrg || !userOrg || userOrg === ctxOrg);
+  }
+  return userOrg === ctxOrg;
+}
+
 

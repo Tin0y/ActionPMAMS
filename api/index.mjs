@@ -2214,28 +2214,72 @@ function deriveAssignedRoles(row) {
   }
   return dedupeOfficialRoles(rawList);
 }
-function mapDbRowToPublicUser(row, activeRoleOverride) {
+function mapDbRowToPublicUser(row, activeRoleOverride, activeOrgIdOverride, activeActualOrgOverride) {
   const seedMatch = INITIAL_USER_ACCOUNTS.find(
     (u) => u.id === row.id || u.email.toLowerCase() === (row.email || "").toLowerCase()
   );
   const assignedRoles = deriveAssignedRoles(row);
   const allRawRoles = Array.isArray(row.roles) && row.roles.length > 0 ? row.roles : row.role ? [row.role] : [];
   const canonicalOverride = activeRoleOverride && activeRoleOverride !== PENDING_ROLE_SENTINEL ? normalizeOfficialRole(activeRoleOverride) || activeRoleOverride : void 0;
-  const effectiveRole = canonicalOverride || assignedRoles[0] || normalizeOfficialRole(row.role) || row.role || "ROLE_ORGANIZATION";
+  const primaryRole = normalizeOfficialRole(row.role) || assignedRoles[0] || row.role || "ROLE_ORGANIZATION";
+  let effectiveRole = canonicalOverride || primaryRole;
   const firstName = row.firstName || seedMatch?.firstName || "";
   const lastName = row.lastName || seedMatch?.lastName || "";
   const fullName = row.name && row.name.trim() ? row.name.trim() : `${firstName} ${lastName}`.trim() || seedMatch?.name || row.email;
   const username = row.username && row.username.trim() ? row.username.trim() : row.email ? row.email.split("@")[0] : "";
-  const resolvedOrgId = row.orgId || seedMatch?.orgId || "";
-  const combinedHint = `${resolvedOrgId} ${row.displayRole || ""} ${row.actualOrg || ""} ${row.email || ""}`.toUpperCase();
-  let inferredCollegeId = seedMatch?.collegeId;
-  if (!inferredCollegeId) {
-    if (combinedHint.includes("CBIT")) inferredCollegeId = "CBIT";
-    else if (combinedHint.includes("CELS") || combinedHint.includes("ELSSA")) inferredCollegeId = "CELS";
-    else if (combinedHint.includes("CFMS") || combinedHint.includes("CMFS") || combinedHint.includes("FIMSSO")) inferredCollegeId = "CFMS";
-    else if (combinedHint.includes("CESS")) inferredCollegeId = "CESS";
-    else if (effectiveRole === "ROLE_DEAN" && resolvedOrgId && !["COLLEGE", "ADMIN", "ALL", "OSD", "OVCSAS", "SSC"].includes(resolvedOrgId.trim().toUpperCase())) {
-      inferredCollegeId = resolvedOrgId.trim().toUpperCase();
+  const primaryOrgId = row.orgId || seedMatch?.orgId || "";
+  const primaryParentOrg = row.parentOrg || seedMatch?.parentOrg || "";
+  const primaryActualOrg = row.actualOrg || seedMatch?.actualOrg || primaryParentOrg || primaryOrgId;
+  const primaryOrgName = seedMatch?.orgName || row.actualOrg || row.parentOrg || primaryOrgId;
+  const primaryDisplayRole = row.displayRole || seedMatch?.displayRole || primaryRole;
+  const additionalOrganizations = Array.isArray(row.additionalOrganizations) ? row.additionalOrganizations : [];
+  const combinedHint = `${primaryOrgId} ${primaryDisplayRole} ${primaryActualOrg} ${row.email || ""}`.toUpperCase();
+  let primaryCollegeId = seedMatch?.collegeId;
+  if (!primaryCollegeId) {
+    if (combinedHint.includes("CBIT")) primaryCollegeId = "CBIT";
+    else if (combinedHint.includes("CELS") || combinedHint.includes("ELSSA")) primaryCollegeId = "CELS";
+    else if (combinedHint.includes("CFMS") || combinedHint.includes("CMFS") || combinedHint.includes("FIMSSO")) primaryCollegeId = "CFMS";
+    else if (combinedHint.includes("CESS")) primaryCollegeId = "CESS";
+    else if (primaryRole === "ROLE_DEAN" && primaryOrgId && !["COLLEGE", "ADMIN", "ALL", "OSD", "OVCSAS", "SSC"].includes(primaryOrgId.trim().toUpperCase())) {
+      primaryCollegeId = primaryOrgId.trim().toUpperCase();
+    }
+  }
+  let resolvedOrgId = primaryOrgId;
+  let resolvedOrgName = primaryOrgName;
+  let resolvedParentOrg = primaryParentOrg;
+  let resolvedActualOrg = primaryActualOrg;
+  let resolvedSubOrg = seedMatch?.subOrg;
+  let resolvedDisplayRole = primaryDisplayRole;
+  let resolvedCollegeId = primaryCollegeId;
+  let resolvedOrgType = seedMatch?.organizationType;
+  const cleanOrgOverride = (activeOrgIdOverride || "").trim();
+  const cleanActualOverride = (activeActualOrgOverride || "").trim();
+  if (cleanOrgOverride || cleanActualOverride) {
+    const matchedAdditional = additionalOrganizations.find((aff) => {
+      if (!aff) return false;
+      const affOrgMatch = cleanOrgOverride && (aff.orgId || "").trim().toLowerCase() === cleanOrgOverride.toLowerCase() || cleanActualOverride && (aff.actualOrg || "").trim().toLowerCase() === cleanActualOverride.toLowerCase();
+      if (!affOrgMatch) return false;
+      if (cleanActualOverride && (aff.actualOrg || "").trim().toLowerCase() !== cleanActualOverride.toLowerCase()) {
+        return false;
+      }
+      if (canonicalOverride && aff.systemRole) {
+        const affCanon = normalizeOfficialRole(aff.systemRole) || aff.systemRole;
+        return affCanon === canonicalOverride;
+      }
+      return true;
+    });
+    if (matchedAdditional) {
+      resolvedOrgId = matchedAdditional.orgId || primaryOrgId;
+      resolvedOrgName = matchedAdditional.orgName || matchedAdditional.actualOrg || resolvedOrgId;
+      resolvedParentOrg = matchedAdditional.parentOrg || resolvedOrgId;
+      resolvedActualOrg = matchedAdditional.actualOrg || matchedAdditional.parentOrg || resolvedOrgId;
+      resolvedSubOrg = matchedAdditional.subOrg;
+      resolvedDisplayRole = matchedAdditional.displayRole || matchedAdditional.customRole || matchedAdditional.selectedRole || effectiveRole;
+      resolvedCollegeId = matchedAdditional.collegeId || primaryCollegeId;
+      resolvedOrgType = matchedAdditional.organizationType || resolvedOrgType;
+      if (matchedAdditional.systemRole) {
+        effectiveRole = normalizeOfficialRole(matchedAdditional.systemRole) || matchedAdditional.systemRole;
+      }
     }
   }
   return toPublicUser({
@@ -2252,15 +2296,23 @@ function mapDbRowToPublicUser(row, activeRoleOverride) {
     roles: assignedRoles.length > 0 ? assignedRoles : allRawRoles,
     activeRole: effectiveRole,
     orgId: resolvedOrgId,
-    orgName: seedMatch?.orgName || row.actualOrg || row.parentOrg || resolvedOrgId,
-    parentOrg: row.parentOrg || seedMatch?.parentOrg || "",
-    actualOrg: row.actualOrg || seedMatch?.actualOrg || "",
-    additionalOrganizations: Array.isArray(row.additionalOrganizations) ? row.additionalOrganizations : [],
-    subOrg: seedMatch?.subOrg,
+    orgName: resolvedOrgName,
+    parentOrg: resolvedParentOrg,
+    actualOrg: resolvedActualOrg,
+    additionalOrganizations,
+    primaryOrgId,
+    primaryOrgName,
+    primaryParentOrg,
+    primarySubOrg: seedMatch?.subOrg,
+    primaryActualOrg,
+    primaryDisplayRole,
+    primaryRole,
+    primaryCollegeId,
+    subOrg: resolvedSubOrg,
     selectedRole: seedMatch?.selectedRole,
-    displayRole: row.displayRole || seedMatch?.displayRole || effectiveRole,
-    collegeId: inferredCollegeId,
-    organizationType: seedMatch?.organizationType,
+    displayRole: resolvedDisplayRole,
+    collegeId: resolvedCollegeId,
+    organizationType: resolvedOrgType,
     mustChangePassword: Boolean(row.mustChangePassword),
     idNumber: seedMatch?.idNumber,
     bio: row.bio ?? seedMatch?.bio ?? "",
@@ -2775,7 +2827,7 @@ var init_AuthService = __esm({
         }
         const tokenHash = hashSessionToken(rawToken);
         const sessionRow = await queryRow(`
-      SELECT session_id, app_user_id, active_role, created_at, expires_at, last_active_at, revoked_at
+      SELECT session_id, app_user_id, active_role, active_org_id, active_actual_org, created_at, expires_at, last_active_at, revoked_at
       FROM apmams.user_sessions
       WHERE session_id = ${sqlText(tokenHash)}
       LIMIT 1
@@ -2866,12 +2918,17 @@ var init_AuthService = __esm({
         }
         return {
           ok: true,
-          user: mapDbRowToPublicUser(dbUser, resolvedActiveRole),
+          user: mapDbRowToPublicUser(
+            dbUser,
+            resolvedActiveRole,
+            sessionRow.active_org_id,
+            sessionRow.active_actual_org
+          ),
           sessionHash: tokenHash,
           isPendingRoleSelection: isPending
         };
       }
-      async switchActiveRole(rawToken, targetRole) {
+      async switchActiveRole(rawToken, targetRole, targetOrgContext) {
         const cleanRole = (targetRole || "").trim();
         if (!cleanRole) {
           return {
@@ -2885,6 +2942,15 @@ var init_AuthService = __esm({
         if (!validated.ok) {
           return validated;
         }
+        const dbUser = await this.findDbUserByAppId(validated.user.id);
+        if (!dbUser) {
+          return {
+            ok: false,
+            status: 401,
+            code: "ACCOUNT_NOT_FOUND",
+            message: "Account no longer exists."
+          };
+        }
         const assignedRoles = Array.isArray(validated.user.roles) ? dedupeOfficialRoles(validated.user.roles) : dedupeOfficialRoles([validated.user.role]);
         const canonicalTarget = normalizeOfficialRole(cleanRole);
         if (!canonicalTarget || !assignedRoles.includes(canonicalTarget)) {
@@ -2895,20 +2961,53 @@ var init_AuthService = __esm({
             message: "Access denied: you are not assigned to the requested role."
           };
         }
+        const requestedOrgId = (targetOrgContext?.orgId || "").trim();
+        const requestedActualOrg = (targetOrgContext?.actualOrg || "").trim();
+        let nextActiveOrgId = null;
+        let nextActiveActualOrg = null;
+        if (requestedOrgId || requestedActualOrg) {
+          const primaryOrgId = (dbUser.orgId || "").trim();
+          const primaryActualOrg = (dbUser.actualOrg || dbUser.parentOrg || primaryOrgId).trim();
+          const additionalList = Array.isArray(dbUser.additionalOrganizations) ? dbUser.additionalOrganizations : [];
+          const matchesPrimary = (!requestedOrgId || primaryOrgId.toLowerCase() === requestedOrgId.toLowerCase()) && (!requestedActualOrg || primaryActualOrg.toLowerCase() === requestedActualOrg.toLowerCase());
+          const matchedAdditional = additionalList.find((aff) => {
+            if (!aff) return false;
+            const orgOk = !requestedOrgId || (aff.orgId || "").trim().toLowerCase() === requestedOrgId.toLowerCase();
+            const actualOk = !requestedActualOrg || (aff.actualOrg || "").trim().toLowerCase() === requestedActualOrg.toLowerCase();
+            const roleOk = !aff.systemRole || (normalizeOfficialRole(aff.systemRole) || aff.systemRole) === canonicalTarget;
+            return orgOk && actualOk && roleOk;
+          });
+          if (matchedAdditional) {
+            nextActiveOrgId = matchedAdditional.orgId || requestedOrgId;
+            nextActiveActualOrg = matchedAdditional.actualOrg || requestedActualOrg || nextActiveOrgId;
+          } else if (matchesPrimary) {
+            nextActiveOrgId = primaryOrgId || null;
+            nextActiveActualOrg = primaryActualOrg || null;
+          } else {
+            return {
+              ok: false,
+              status: 403,
+              code: "UNAUTHORIZED_ORGANIZATION",
+              message: "Access denied: you are not assigned to the requested organization."
+            };
+          }
+        }
         await executeRawSql(`
       UPDATE apmams.user_sessions
       SET active_role = ${sqlText(canonicalTarget)},
+          active_org_id = ${nextActiveOrgId ? sqlText(nextActiveOrgId) : "NULL"},
+          active_actual_org = ${nextActiveActualOrg ? sqlText(nextActiveActualOrg) : "NULL"},
           last_active_at = CURRENT_TIMESTAMP,
           expires_at = GREATEST(expires_at, CURRENT_TIMESTAMP + (${SESSION_TTL_SECONDS} * INTERVAL '1 second'))
       WHERE session_id = ${sqlText(validated.sessionHash)}
         AND revoked_at IS NULL;
     `);
-        const updatedUser = toPublicUser({
-          ...validated.user,
-          role: canonicalTarget,
-          roles: assignedRoles,
-          activeRole: canonicalTarget
-        });
+        const updatedUser = mapDbRowToPublicUser(
+          dbUser,
+          canonicalTarget,
+          nextActiveOrgId,
+          nextActiveActualOrg
+        );
         return {
           ok: true,
           user: updatedUser,
@@ -9618,7 +9717,12 @@ authController.post("/switch-role", async (req, res) => {
   try {
     const token = extractSessionToken(req);
     const targetRole = typeof req.body?.role === "string" ? req.body.role : "";
-    const result = await authService.switchActiveRole(token, targetRole);
+    const targetOrgId = typeof req.body?.orgId === "string" ? req.body.orgId : void 0;
+    const targetActualOrg = typeof req.body?.actualOrg === "string" ? req.body.actualOrg : void 0;
+    const result = await authService.switchActiveRole(token, targetRole, {
+      orgId: targetOrgId,
+      actualOrg: targetActualOrg
+    });
     if (!result.ok) {
       return res.status(result.status).json({
         timestamp: (/* @__PURE__ */ new Date()).toISOString(),
@@ -11739,6 +11843,8 @@ async function initPostgresDatabase() {
       last_active_at timestamptz DEFAULT CURRENT_TIMESTAMP
     );
     ALTER TABLE apmams.user_sessions ADD COLUMN IF NOT EXISTS last_active_at timestamptz DEFAULT CURRENT_TIMESTAMP;
+    ALTER TABLE apmams.user_sessions ADD COLUMN IF NOT EXISTS active_org_id varchar(100);
+    ALTER TABLE apmams.user_sessions ADD COLUMN IF NOT EXISTS active_actual_org varchar(150);
     CREATE INDEX IF NOT EXISTS idx_user_sessions_user ON apmams.user_sessions(app_user_id);
     CREATE INDEX IF NOT EXISTS idx_user_sessions_expires ON apmams.user_sessions(expires_at);
     CREATE INDEX IF NOT EXISTS idx_user_sessions_last_active ON apmams.user_sessions(last_active_at);
