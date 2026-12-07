@@ -1,10 +1,288 @@
-import { Activity, ActivityDesignForm } from '../types';
-import { ORGANIZATIONS, isOrgMatch } from '../data/initialData';
+import { Activity, ActivityDesignForm, StudentOrganization, UserAccount } from '../types';
+import { ORGANIZATIONS, INITIAL_USER_ACCOUNTS, isOrgMatch, isCollegeOrg } from '../data/initialData';
 import { cleanPersonName, formatPosition } from './accomplishmentSignatories';
 
 export interface DadSignatoryDetails {
   name: string;
   role: string;
+}
+
+export interface DadSignatoryBlock {
+  num: number;
+  label: string;
+  name: string;
+  role: string;
+}
+
+export interface DadSignatoryRow {
+  left: DadSignatoryBlock;
+  right?: DadSignatoryBlock;
+}
+
+function getLiveUserAccounts(): UserAccount[] {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const raw = window.localStorage.getItem('msun_user_accounts');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    }
+  } catch {}
+  return INITIAL_USER_ACCOUNTS;
+}
+
+function getLiveOrganizations(): StudentOrganization[] {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const raw = window.localStorage.getItem('msun_student_organizations');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    }
+  } catch {}
+  return ORGANIZATIONS;
+}
+
+function matchesActivityOrg(candidate: string | undefined | null, activityOrgId: string, orgAcronym: string): boolean {
+  if (!candidate) return false;
+  return (
+    isOrgMatch(candidate, activityOrgId) ||
+    isOrgMatch(candidate, orgAcronym) ||
+    candidate.trim().toUpperCase() === activityOrgId.trim().toUpperCase() ||
+    candidate.trim().toUpperCase() === orgAcronym.trim().toUpperCase()
+  );
+}
+
+function getAllUserEntriesForLookup(u: UserAccount): Array<{
+  orgId?: string;
+  actualOrg?: string;
+  parentOrg?: string;
+  collegeId?: string;
+  role: string;
+  displayRole: string;
+  selectedRole?: string;
+}> {
+  const entries = [
+    {
+      orgId: u.orgId,
+      actualOrg: u.actualOrg,
+      parentOrg: u.parentOrg,
+      collegeId: u.collegeId,
+      role: String(u.role || ''),
+      displayRole: String(u.displayRole || ''),
+      selectedRole: u.selectedRole
+    }
+  ];
+  if (Array.isArray(u.additionalOrganizations)) {
+    for (const add of u.additionalOrganizations) {
+      if (!add) continue;
+      entries.push({
+        orgId: add.orgId,
+        actualOrg: add.actualOrg,
+        parentOrg: add.parentOrg,
+        collegeId: add.collegeId,
+        role: String(add.systemRole || ''),
+        displayRole: String(add.displayRole || add.customRole || ''),
+        selectedRole: add.selectedRole
+      });
+    }
+  }
+  return entries;
+}
+
+function extractUserFullName(u: UserAccount): string {
+  const combined = (u.name || `${u.firstName || ''} ${u.lastName || ''}`.trim()).trim();
+  return cleanPersonName(combined);
+}
+
+/**
+ * Resolves the Organization Adviser signatory automatically from live accounts / organizations.
+ */
+export function resolveDadAdviserSignatory(
+  activity: Activity,
+  _form?: Partial<ActivityDesignForm>
+): DadSignatoryDetails {
+  const orgAcronym = resolveDadOrgAcronym(activity);
+  const rawOrgId = (activity.orgId || activity.office || '').trim();
+  const roleLabel = `${orgAcronym} Adviser`;
+
+  // 1. Check live user accounts (primary org & additional organizations)
+  const findAdviserInAccounts = (accounts: UserAccount[]): string => {
+    const match = accounts.find((u) => {
+      if (u.isActive === false) return false;
+      return getAllUserEntriesForLookup(u).some((entry) => {
+        const isAdviserRole =
+          entry.role.toUpperCase() === 'ROLE_ADVISER' ||
+          `${entry.displayRole} ${entry.selectedRole || ''}`.toLowerCase().includes('adviser') ||
+          `${entry.displayRole} ${entry.selectedRole || ''}`.toLowerCase().includes('advisor');
+        if (!isAdviserRole) return false;
+        return (
+          matchesActivityOrg(entry.orgId, rawOrgId, orgAcronym) ||
+          matchesActivityOrg(entry.actualOrg, rawOrgId, orgAcronym) ||
+          matchesActivityOrg(entry.parentOrg, rawOrgId, orgAcronym)
+        );
+      });
+    });
+    return match ? extractUserFullName(match) : '';
+  };
+
+  const liveUsers = getLiveUserAccounts();
+  let adviserName = findAdviserInAccounts(liveUsers);
+
+  // 2. Check live organizations (populated directly from PostgreSQL by OrganizationController)
+  if (!adviserName) {
+    const liveOrgs = getLiveOrganizations();
+    const matchedLiveOrg = liveOrgs.find(
+      (o) =>
+        matchesActivityOrg(o.id, rawOrgId, orgAcronym) ||
+        matchesActivityOrg(o.acronym, rawOrgId, orgAcronym)
+    );
+    if (matchedLiveOrg?.facultyAdviser) {
+      adviserName = cleanPersonName(matchedLiveOrg.facultyAdviser);
+    }
+  }
+
+  // 3. Fallback to initial seed accounts & organizations
+  if (!adviserName && liveUsers !== INITIAL_USER_ACCOUNTS) {
+    adviserName = findAdviserInAccounts(INITIAL_USER_ACCOUNTS);
+  }
+  if (!adviserName) {
+    const seedOrg = ORGANIZATIONS.find(
+      (o) =>
+        matchesActivityOrg(o.id, rawOrgId, orgAcronym) ||
+        matchesActivityOrg(o.acronym, rawOrgId, orgAcronym)
+    );
+    if (seedOrg?.facultyAdviser) {
+      adviserName = cleanPersonName(seedOrg.facultyAdviser);
+    }
+  }
+
+  return {
+    name: adviserName || 'ORGANIZATION ADVISER',
+    role: roleLabel
+  };
+}
+
+/**
+ * Resolves the College Dean signatory automatically for college organizations.
+ */
+export function resolveDadDeanSignatory(
+  activity: Activity,
+  _form?: Partial<ActivityDesignForm>
+): DadSignatoryDetails {
+  const rawOrgId = (activity.orgId || activity.office || '').trim();
+  const orgAcronym = resolveDadOrgAcronym(activity);
+  const upper = rawOrgId.toUpperCase();
+  const collegeCode =
+    upper === 'CMFS' || upper === 'FIMSSO'
+      ? 'CFMS'
+      : upper === 'ELSSA'
+        ? 'CELS'
+        : upper.startsWith('CBIT')
+          ? 'CBIT'
+          : upper.startsWith('CESS')
+            ? 'CESS'
+            : upper || orgAcronym;
+  const roleLabel = `${collegeCode} College Dean`;
+
+  const findDeanInAccounts = (accounts: UserAccount[]): string => {
+    const match = accounts.find((u) => {
+      if (u.isActive === false) return false;
+      return getAllUserEntriesForLookup(u).some((entry) => {
+        const roleText = `${entry.role} ${entry.displayRole} ${entry.selectedRole || ''}`.toLowerCase();
+        const isDeanRole = entry.role.toUpperCase() === 'ROLE_DEAN' || roleText.includes('dean');
+        if (!isDeanRole) return false;
+        return (
+          matchesActivityOrg(entry.collegeId, rawOrgId, orgAcronym) ||
+          matchesActivityOrg(entry.orgId, rawOrgId, orgAcronym) ||
+          matchesActivityOrg(entry.actualOrg, rawOrgId, orgAcronym) ||
+          matchesActivityOrg(entry.parentOrg, rawOrgId, orgAcronym) ||
+          roleText.includes(collegeCode.toLowerCase())
+        );
+      });
+    });
+    return match ? extractUserFullName(match) : '';
+  };
+
+  const liveUsers = getLiveUserAccounts();
+  let deanName = findDeanInAccounts(liveUsers);
+
+  if (!deanName) {
+    const liveOrgs = getLiveOrganizations();
+    const matchedLiveOrg = liveOrgs.find(
+      (o) =>
+        matchesActivityOrg(o.id, rawOrgId, orgAcronym) ||
+        matchesActivityOrg(o.acronym, rawOrgId, orgAcronym)
+    );
+    if (matchedLiveOrg?.collegeDean) {
+      deanName = cleanPersonName(matchedLiveOrg.collegeDean);
+    }
+  }
+
+  if (!deanName && liveUsers !== INITIAL_USER_ACCOUNTS) {
+    deanName = findDeanInAccounts(INITIAL_USER_ACCOUNTS);
+  }
+
+  return {
+    name: deanName || 'COLLEGE DEAN',
+    role: roleLabel
+  };
+}
+
+/**
+ * Builds the ordered 2-column signatory rows for DAD preview, PDF/HTML, and DOCX exports.
+ * - College orgs (8 signatories): Prepared by, Adviser, College Dean, OSD Director | OVCSAS, VCAF, Chancellor, M&E
+ * - Central orgs (7 signatories): Prepared by, Adviser, OSD Director, OVCSAS | VCAF, Chancellor, M&E
+ */
+export function resolveDadSignatoryRows(
+  activity: Activity,
+  form?: Partial<ActivityDesignForm>
+): DadSignatoryRow[] {
+  const prepared = resolveDadPreparedBySignatory(activity, form);
+  const adviser = resolveDadAdviserSignatory(activity, form);
+  const isCollege = isCollegeOrg(activity.orgId);
+
+  if (isCollege) {
+    const dean = resolveDadDeanSignatory(activity, form);
+    return [
+      {
+        left: { num: 1, label: 'Prepared by:', name: prepared.name, role: prepared.role },
+        right: { num: 5, label: 'Endorsed by:', name: 'ARLEEN B. UY, MPA', role: 'Vice Chancellor for Student Affairs and Services' }
+      },
+      {
+        left: { num: 2, label: 'Endorsed by:', name: adviser.name, role: adviser.role },
+        right: { num: 6, label: 'Funds Cleared by:', name: 'RHODA D. PERPETUA, CPA', role: 'Vice Chancellor for Administration and Finance' }
+      },
+      {
+        left: { num: 3, label: 'Endorsed by:', name: dean.name, role: dean.role },
+        right: { num: 7, label: 'Approved by:', name: 'ELNOR C. ROA, PhD', role: 'Chancellor' }
+      },
+      {
+        left: { num: 4, label: 'Reviewed by:', name: 'SYLVIA C. LABIAL, RPM', role: 'Director, OSD' },
+        right: { num: 8, label: 'Recorded by:', name: 'RAFAEL J. VICENTE', role: 'Monitoring and Evaluation Personnel' }
+      }
+    ];
+  }
+
+  return [
+    {
+      left: { num: 1, label: 'Prepared by:', name: prepared.name, role: prepared.role },
+      right: { num: 5, label: 'Funds Cleared by:', name: 'RHODA D. PERPETUA, CPA', role: 'Vice Chancellor for Administration and Finance' }
+    },
+    {
+      left: { num: 2, label: 'Endorsed by:', name: adviser.name, role: adviser.role },
+      right: { num: 6, label: 'Approved by:', name: 'ELNOR C. ROA, PhD', role: 'Chancellor' }
+    },
+    {
+      left: { num: 3, label: 'Reviewed by:', name: 'SYLVIA C. LABIAL, RPM', role: 'Director, OSD' },
+      right: { num: 7, label: 'Recorded by:', name: 'RAFAEL J. VICENTE', role: 'Monitoring and Evaluation Personnel' }
+    },
+    {
+      left: { num: 4, label: 'Endorsed by:', name: 'ARLEEN B. UY, MPA', role: 'Vice Chancellor for Student Affairs and Services' }
+    }
+  ];
 }
 
 /**

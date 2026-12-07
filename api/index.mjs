@@ -1869,6 +1869,7 @@ var init_UserRepository = __esm({
           org_id_code as "orgId",
           parent_org as "parentOrg",
           actual_org as "actualOrg",
+          COALESCE(additional_organizations, '[]'::jsonb) as "additionalOrganizations",
           display_role as "displayRole",
           COALESCE(is_active, true) as "isActive",
           COALESCE(must_change_password, false) as "mustChangePassword",
@@ -1904,6 +1905,7 @@ var init_UserRepository = __esm({
                 displayRole: row.displayRole || seedMatch?.displayRole || row.role,
                 parentOrg: row.parentOrg || seedMatch?.parentOrg || "",
                 actualOrg: row.actualOrg || seedMatch?.actualOrg || "",
+                additionalOrganizations: Array.isArray(row.additionalOrganizations) ? row.additionalOrganizations : [],
                 bio: row.bio ?? seedMatch?.bio ?? "",
                 isActive: row.isActive !== false,
                 mustChangePassword: Boolean(row.mustChangePassword),
@@ -1994,6 +1996,7 @@ var init_UserRepository = __esm({
           ...user,
           role: canonicalRole,
           roles: userRoles,
+          additionalOrganizations: Array.isArray(user.additionalOrganizations) ? user.additionalOrganizations : [],
           username: user.username || user.email.split("@")[0],
           studentId: user.studentId || "",
           isActive: user.isActive !== false,
@@ -2005,7 +2008,7 @@ var init_UserRepository = __esm({
         const sql = `
       INSERT INTO apmams.users (
         organization_id, role_id, first_name, last_name, email, is_active,
-        app_user_id, org_id_code, role_code, display_role, parent_org, actual_org,
+        app_user_id, org_id_code, role_code, display_role, parent_org, actual_org, additional_organizations,
         avatar, bio, username, student_id, roles, password_hash, must_change_password, password_updated_at, created_at
       ) VALUES (
         (SELECT organization_id FROM apmams.organizations WHERE acronym = ${sqlEscape(cleanUser.orgId)} LIMIT 1),
@@ -2020,6 +2023,7 @@ var init_UserRepository = __esm({
         ${sqlText(cleanUser.displayRole || cleanUser.role)},
         ${sqlText(cleanUser.parentOrg || "")},
         ${sqlText(cleanUser.actualOrg || "")},
+        ${sqlEscape(cleanUser.additionalOrganizations || [])},
         ${sqlText(cleanUser.avatar || "")},
         ${sqlText(cleanUser.bio || "")},
         ${sqlText(cleanUser.username || "")},
@@ -2051,6 +2055,7 @@ var init_UserRepository = __esm({
           id,
           role: canonicalRole,
           roles: userRoles,
+          additionalOrganizations: Array.isArray(user.additionalOrganizations) ? user.additionalOrganizations : existing?.additionalOrganizations || [],
           username: user.username || user.email.split("@")[0],
           studentId: user.studentId || "",
           isActive: user.isActive !== false,
@@ -2077,6 +2082,7 @@ var init_UserRepository = __esm({
         display_role = ${sqlText(cleanUser.displayRole || cleanUser.role)},
         parent_org = ${sqlText(cleanUser.parentOrg || "")},
         actual_org = ${sqlText(cleanUser.actualOrg || "")},
+        additional_organizations = ${sqlEscape(cleanUser.additionalOrganizations || [])},
         avatar = ${sqlText(cleanUser.avatar || "")},
         bio = ${sqlText(cleanUser.bio || "")},
         username = ${sqlText(cleanUser.username || "")},
@@ -2256,6 +2262,7 @@ function mapDbRowToPublicUser(row, activeRoleOverride) {
     orgName: seedMatch?.orgName || row.actualOrg || row.parentOrg || resolvedOrgId,
     parentOrg: row.parentOrg || seedMatch?.parentOrg || "",
     actualOrg: row.actualOrg || seedMatch?.actualOrg || "",
+    additionalOrganizations: Array.isArray(row.additionalOrganizations) ? row.additionalOrganizations : [],
     subOrg: seedMatch?.subOrg,
     selectedRole: seedMatch?.selectedRole,
     displayRole: row.displayRole || seedMatch?.displayRole || effectiveRole,
@@ -2545,6 +2552,7 @@ var init_AuthService = __esm({
         org_id_code AS "orgId",
         parent_org AS "parentOrg",
         actual_org AS "actualOrg",
+        COALESCE(additional_organizations, '[]'::jsonb) AS "additionalOrganizations",
         display_role AS "displayRole",
         COALESCE(is_active, true) AS "isActive",
         password_hash AS "passwordHash",
@@ -2600,6 +2608,7 @@ var init_AuthService = __esm({
         org_id_code AS "orgId",
         parent_org AS "parentOrg",
         actual_org AS "actualOrg",
+        COALESCE(additional_organizations, '[]'::jsonb) AS "additionalOrganizations",
         display_role AS "displayRole",
         COALESCE(is_active, true) AS "isActive",
         password_hash AS "passwordHash",
@@ -4169,6 +4178,30 @@ function resolveDeanCollegeId(user) {
   if (hint.includes("CESS")) return "CESS";
   return "";
 }
+function getUserAssociatedOrgIds(user, filterRole) {
+  if (!user) return [];
+  const ids = [];
+  const pushValid = (val) => {
+    if (!val) return;
+    const upper = val.trim().toUpperCase();
+    if (!upper || ["ALL", "ADMIN", "COLLEGE"].includes(upper)) return;
+    ids.push(val.trim());
+  };
+  if (!filterRole || user.role === filterRole || user.activeRole === filterRole) {
+    pushValid(user.orgId);
+    pushValid(user.collegeId);
+  }
+  if (Array.isArray(user.additionalOrganizations)) {
+    for (const aff of user.additionalOrganizations) {
+      if (!aff) continue;
+      if (filterRole && aff.systemRole && aff.systemRole !== filterRole) continue;
+      pushValid(aff.orgId);
+      pushValid(aff.actualOrg);
+      pushValid(aff.collegeId);
+    }
+  }
+  return ids;
+}
 function canViewOrgPrivateData(user, targetOrgId) {
   if (!user || !targetOrgId) return false;
   const activeRole = getActiveSessionRole(user);
@@ -4179,29 +4212,31 @@ function canViewOrgPrivateData(user, targetOrgId) {
   if (activeRole === "ROLE_DEAN") {
     if (!isCollegeOrg(targetOrgId)) return false;
     const deanCollege = resolveDeanCollegeId(user);
-    return Boolean(deanCollege) && isSameOrg(deanCollege, targetOrgId);
+    if (Boolean(deanCollege) && isSameOrg(deanCollege, targetOrgId)) return true;
+    return getUserAssociatedOrgIds(user, "ROLE_DEAN").some((org) => isSameOrg(org, targetOrgId));
   }
   if (activeRole === "ROLE_ADVISER" || activeRole === "ROLE_ORGANIZATION") {
-    if (!user.orgId || user.orgId === "ALL" || user.orgId === "ADMIN" || user.orgId === "COLLEGE") {
-      return false;
+    if (user.orgId && !["ALL", "ADMIN", "COLLEGE"].includes(user.orgId.toUpperCase()) && isSameOrg(user.orgId, targetOrgId)) {
+      return true;
     }
-    return isSameOrg(user.orgId, targetOrgId);
+    return getUserAssociatedOrgIds(user).some((org) => isSameOrg(org, targetOrgId));
   }
   return false;
 }
 function isUserTaggedInActivity(user, activity) {
   if (!user || !activity) return false;
-  return isActivityTaggedForOrg(activity, user.orgId);
+  if (isActivityTaggedForOrg(activity, user.orgId)) return true;
+  return getUserAssociatedOrgIds(user).some((org) => isActivityTaggedForOrg(activity, org));
 }
 function canModifyOrgActivity(user, targetOrgId) {
   if (!user || !targetOrgId) return false;
   const activeRole = getActiveSessionRole(user);
   if (activeRole === "ROLE_ADMIN") return true;
   if (activeRole === "ROLE_ORGANIZATION") {
-    if (!user.orgId || user.orgId === "ALL" || user.orgId === "ADMIN" || user.orgId === "COLLEGE") {
-      return false;
+    if (user.orgId && !["ALL", "ADMIN", "COLLEGE"].includes(user.orgId.toUpperCase()) && isSameOrg(user.orgId, targetOrgId)) {
+      return true;
     }
-    return isSameOrg(user.orgId, targetOrgId);
+    return getUserAssociatedOrgIds(user, "ROLE_ORGANIZATION").some((org) => isSameOrg(org, targetOrgId));
   }
   return false;
 }
@@ -8256,16 +8291,83 @@ actionPlanController.delete("/:id", requireAdmin, async (req, res) => {
 import { Router as Router4 } from "express";
 init_UserRepository();
 init_organizationUtils();
+init_initialData();
 init_AuthService();
 var organizationController = Router4();
+function matchesOrgAffiliation(org, candidateOrgId, candidateActualOrg, candidateParentOrg) {
+  return isSameOrg(candidateOrgId, org.id) || isSameOrg(candidateOrgId, org.acronym) || isSameOrg(candidateActualOrg, org.id) || isSameOrg(candidateActualOrg, org.acronym) || isSameOrg(candidateParentOrg, org.id) || isSameOrg(candidateParentOrg, org.acronym);
+}
+function getAllUserOrgEntries(u) {
+  const entries = [
+    {
+      orgId: u.orgId,
+      actualOrg: u.actualOrg,
+      parentOrg: u.parentOrg,
+      collegeId: u.collegeId,
+      role: String(u.role || ""),
+      displayRole: getAccountDisplayRole(u),
+      selectedRole: u.selectedRole
+    }
+  ];
+  if (Array.isArray(u.additionalOrganizations)) {
+    for (const add of u.additionalOrganizations) {
+      if (!add) continue;
+      entries.push({
+        orgId: add.orgId,
+        actualOrg: add.actualOrg,
+        parentOrg: add.parentOrg,
+        collegeId: add.collegeId,
+        role: String(add.systemRole || "ROLE_ORGANIZATION"),
+        displayRole: add.displayRole || add.customRole || add.selectedRole || "Officer",
+        selectedRole: add.selectedRole
+      });
+    }
+  }
+  return entries;
+}
 function resolvePresidentFromUsers(org) {
   const users = userRepository.findAll();
   const match = users.find((u) => {
     if (u.isActive === false) return false;
-    const belongsToOrg = isSameOrg(u.orgId, org.id) || isSameOrg(u.orgId, org.acronym) || isSameOrg(u.actualOrg, org.id) || isSameOrg(u.actualOrg, org.acronym);
-    if (!belongsToOrg) return false;
-    const roleText = `${u.displayRole || ""} ${u.selectedRole || ""} ${u.role || ""}`.toLowerCase();
-    return roleText.includes("president") && !roleText.includes("vice");
+    return getAllUserOrgEntries(u).some((entry) => {
+      if (!matchesOrgAffiliation(org, entry.orgId, entry.actualOrg, entry.parentOrg)) return false;
+      const roleText = `${entry.displayRole} ${entry.selectedRole || ""} ${entry.role}`.toLowerCase();
+      return roleText.includes("president") && !roleText.includes("vice");
+    });
+  });
+  return match?.name?.trim() || "";
+}
+function resolveAdviserFromUsers(org) {
+  const users = userRepository.findAll();
+  const match = users.find((u) => {
+    if (u.isActive === false) return false;
+    return getAllUserOrgEntries(u).some((entry) => {
+      if (!matchesOrgAffiliation(org, entry.orgId, entry.actualOrg, entry.parentOrg)) return false;
+      const roleUpper = entry.role.toUpperCase();
+      const roleText = `${entry.displayRole} ${entry.selectedRole || ""} ${entry.role}`.toLowerCase();
+      return roleUpper === "ROLE_ADVISER" || roleText.includes("adviser") || roleText.includes("advisor");
+    });
+  });
+  return match?.name?.trim() || "";
+}
+function resolveDeanFromUsers(org) {
+  if (!isCollegeOrg(org.id) && !isCollegeOrg(org.acronym)) return "";
+  const users = userRepository.findAll();
+  const match = users.find((u) => {
+    if (u.isActive === false) return false;
+    return getAllUserOrgEntries(u).some((entry) => {
+      const roleUpper = entry.role.toUpperCase();
+      const roleText = `${entry.displayRole} ${entry.selectedRole || ""} ${entry.role}`.toLowerCase();
+      const isDean = roleUpper === "ROLE_DEAN" || roleText.includes("dean");
+      if (!isDean) return false;
+      if (matchesOrgAffiliation(org, entry.orgId, entry.actualOrg, entry.parentOrg)) return true;
+      if (entry.collegeId && (isSameOrg(entry.collegeId, org.id) || isSameOrg(entry.collegeId, org.acronym))) {
+        return true;
+      }
+      const orgIdLower = (org.id || "").toLowerCase();
+      if (orgIdLower && roleText.includes(orgIdLower)) return true;
+      return false;
+    });
   });
   return match?.name?.trim() || "";
 }
@@ -8274,12 +8376,14 @@ function mergeAccountMembersIntoOrg(org) {
   const users = userRepository.findAll();
   for (const u of users) {
     if (u.isActive === false) continue;
-    const primaryRole = (u.role || "").toUpperCase();
-    if (["ROLE_ADMIN", "ROLE_OSD", "ROLE_OVCSAS", "ROLE_DEAN", "ROLE_ADVISER"].includes(primaryRole)) {
-      continue;
-    }
-    const belongsToOrg = isSameOrg(u.orgId, org.id) || isSameOrg(u.orgId, org.acronym) || isSameOrg(u.actualOrg, org.id) || isSameOrg(u.actualOrg, org.acronym);
-    if (!belongsToOrg) continue;
+    const matchingEntry = getAllUserOrgEntries(u).find((entry) => {
+      const entryRoleUpper = entry.role.toUpperCase();
+      if (["ROLE_ADMIN", "ROLE_OSD", "ROLE_OVCSAS", "ROLE_DEAN", "ROLE_ADVISER"].includes(entryRoleUpper)) {
+        return false;
+      }
+      return matchesOrgAffiliation(org, entry.orgId, entry.actualOrg, entry.parentOrg);
+    });
+    if (!matchingEntry) continue;
     const fullName = (u.name || `${u.firstName || ""} ${u.lastName || ""}`.trim() || u.email || "").trim();
     const emailLower = (u.email || "").trim().toLowerCase();
     const nameLower = fullName.toLowerCase();
@@ -8295,13 +8399,15 @@ function mergeAccountMembersIntoOrg(org) {
         lastName: u.lastName || fullName.split(" ").slice(1).join(" ") || "",
         fullName,
         email: u.email,
-        role: getAccountDisplayRole(u)
+        role: matchingEntry.displayRole
       });
     }
   }
   return {
     ...org,
     president: resolvePresidentFromUsers(org),
+    facultyAdviser: resolveAdviserFromUsers(org) || org.facultyAdviser,
+    collegeDean: resolveDeanFromUsers(org) || org.collegeDean,
     membersList: existing
   };
 }
@@ -8585,6 +8691,36 @@ init_UserRepository();
 init_AuthService();
 import { Router as Router5 } from "express";
 var userController = Router5();
+function sanitizeAdditionalOrganizations(raw) {
+  if (!Array.isArray(raw)) return [];
+  const cleaned = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const parentOrg = typeof item.parentOrg === "string" ? item.parentOrg.trim() : "";
+    const actualOrg = typeof item.actualOrg === "string" ? item.actualOrg.trim() : parentOrg;
+    const orgId = typeof item.orgId === "string" ? item.orgId.trim() : parentOrg;
+    const selectedRole = typeof item.selectedRole === "string" ? item.selectedRole.trim() : "";
+    if (!parentOrg || !orgId || !selectedRole) continue;
+    const canonicalSysRole = normalizeOfficialRole(item.systemRole) || "ROLE_ORGANIZATION";
+    const customRole = typeof item.customRole === "string" && item.customRole.trim() ? item.customRole.trim() : void 0;
+    const displayRole = typeof item.displayRole === "string" && item.displayRole.trim() ? item.displayRole.trim() : customRole || selectedRole;
+    const subOrg = typeof item.subOrg === "string" && item.subOrg.trim() && item.subOrg.trim() !== parentOrg ? item.subOrg.trim() : void 0;
+    cleaned.push({
+      parentOrg,
+      subOrg,
+      actualOrg: actualOrg || parentOrg,
+      orgId,
+      orgName: typeof item.orgName === "string" && item.orgName.trim() ? item.orgName.trim() : orgId,
+      selectedRole,
+      customRole,
+      displayRole,
+      systemRole: canonicalSysRole,
+      collegeId: typeof item.collegeId === "string" && item.collegeId.trim() ? item.collegeId.trim() : void 0,
+      organizationType: item.organizationType === "COLLEGE" || item.organizationType === "CENTRAL" ? item.organizationType : void 0
+    });
+  }
+  return cleaned;
+}
 userController.get("/", requireAdmin, (req, res) => {
   if (rejectImpersonationAttempt(req, res)) return;
   const users = userRepository.findAll().map((u) => toPublicUser(u));
@@ -8656,8 +8792,15 @@ userController.post("/", requireAdmin, async (req, res) => {
         message: "Full name and a valid institutional email address are required."
       });
     }
+    const additionalOrganizations = sanitizeAdditionalOrganizations(body.additionalOrganizations);
+    const additionalOrgSystemRoles = additionalOrganizations.map((a) => a.systemRole).filter(Boolean);
     const primaryRole = typeof body.role === "string" ? body.role.trim() : "";
-    const rawRoles = Array.isArray(body.roles) && body.roles.length > 0 ? body.roles.map((r) => String(r).trim()).filter(Boolean) : primaryRole ? [primaryRole] : [];
+    const rawRoles = Array.from(
+      /* @__PURE__ */ new Set([
+        ...Array.isArray(body.roles) && body.roles.length > 0 ? body.roles.map((r) => String(r).trim()).filter(Boolean) : primaryRole ? [primaryRole] : [],
+        ...additionalOrgSystemRoles
+      ])
+    );
     if (!primaryRole || rawRoles.length === 0 || !rawRoles.every((r) => isOfficialEndUserRole(r))) {
       return res.status(400).json({
         timestamp: (/* @__PURE__ */ new Date()).toISOString(),
@@ -8715,6 +8858,7 @@ userController.post("/", requireAdmin, async (req, res) => {
       role: canonicalPrimary,
       roles: canonicalRoles,
       activeRole: canonicalPrimary,
+      additionalOrganizations,
       isActive: body.isActive !== false,
       createdDate
     });
@@ -8866,8 +9010,15 @@ userController.put("/:id", requireAuth, async (req, res) => {
         });
       }
     }
+    const nextAdditionalOrgs = body.additionalOrganizations !== void 0 ? sanitizeAdditionalOrganizations(body.additionalOrganizations) : existing.additionalOrganizations || [];
+    const additionalOrgSystemRoles = nextAdditionalOrgs.map((a) => a.systemRole).filter(Boolean);
     const nextRole = typeof body.role === "string" && body.role.trim() ? body.role.trim() : existing.role;
-    const nextRoles = Array.isArray(body.roles) && body.roles.length > 0 ? Array.from(new Set(body.roles.map((r) => String(r).trim()).filter(Boolean))) : existing.roles && existing.roles.length > 0 ? existing.roles : [nextRole];
+    const nextRoles = Array.from(
+      /* @__PURE__ */ new Set([
+        ...Array.isArray(body.roles) && body.roles.length > 0 ? body.roles.map((r) => String(r).trim()).filter(Boolean) : existing.roles && existing.roles.length > 0 ? existing.roles : [nextRole],
+        ...additionalOrgSystemRoles
+      ])
+    );
     if (body.role !== void 0 || body.roles !== void 0) {
       if (!isOfficialEndUserRole(nextRole) || !nextRoles.every((r) => isOfficialEndUserRole(r))) {
         return res.status(400).json({
@@ -8909,6 +9060,7 @@ userController.put("/:id", requireAuth, async (req, res) => {
       role: canonicalNextRole,
       roles: finalSavedRoles,
       activeRole: canonicalNextRole,
+      additionalOrganizations: nextAdditionalOrgs,
       isActive: body.isActive !== void 0 ? Boolean(body.isActive) : existing.isActive
     });
     const saved = await userRepository.updateExisting(targetId, updatedUser, {
@@ -11430,6 +11582,7 @@ async function initPostgresDatabase() {
     ALTER TABLE apmams.users ADD COLUMN IF NOT EXISTS display_role varchar(100);
     ALTER TABLE apmams.users ADD COLUMN IF NOT EXISTS parent_org varchar(100);
     ALTER TABLE apmams.users ADD COLUMN IF NOT EXISTS actual_org varchar(100);
+    ALTER TABLE apmams.users ADD COLUMN IF NOT EXISTS additional_organizations jsonb DEFAULT '[]'::jsonb;
     ALTER TABLE apmams.users ADD COLUMN IF NOT EXISTS avatar text;
     ALTER TABLE apmams.users ALTER COLUMN avatar TYPE text;
     ALTER TABLE apmams.users ADD COLUMN IF NOT EXISTS bio text;

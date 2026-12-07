@@ -1,7 +1,7 @@
 import { Router, Response } from 'express';
 import { userRepository } from '../repositories/UserRepository';
 import { ApiResponse } from '../entities/types';
-import { UserAccount } from '../../src/types';
+import { AdditionalOrgAffiliation, UserAccount } from '../../src/types';
 import {
   AuthenticatedRequest,
   authService,
@@ -20,6 +20,48 @@ import { recordAuditLog } from '../services/AuditService';
 import { emitSystemNotificationWithEmail } from './NotificationController';
 
 export const userController = Router();
+
+function sanitizeAdditionalOrganizations(raw: unknown): AdditionalOrgAffiliation[] {
+  if (!Array.isArray(raw)) return [];
+  const cleaned: AdditionalOrgAffiliation[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const parentOrg = typeof (item as any).parentOrg === 'string' ? (item as any).parentOrg.trim() : '';
+    const actualOrg = typeof (item as any).actualOrg === 'string' ? (item as any).actualOrg.trim() : parentOrg;
+    const orgId = typeof (item as any).orgId === 'string' ? (item as any).orgId.trim() : parentOrg;
+    const selectedRole = typeof (item as any).selectedRole === 'string' ? (item as any).selectedRole.trim() : '';
+    if (!parentOrg || !orgId || !selectedRole) continue;
+    const canonicalSysRole = normalizeOfficialRole((item as any).systemRole) || 'ROLE_ORGANIZATION';
+    const customRole =
+      typeof (item as any).customRole === 'string' && (item as any).customRole.trim()
+        ? (item as any).customRole.trim()
+        : undefined;
+    const displayRole =
+      typeof (item as any).displayRole === 'string' && (item as any).displayRole.trim()
+        ? (item as any).displayRole.trim()
+        : customRole || selectedRole;
+    const subOrg =
+      typeof (item as any).subOrg === 'string' && (item as any).subOrg.trim() && (item as any).subOrg.trim() !== parentOrg
+        ? (item as any).subOrg.trim()
+        : undefined;
+    cleaned.push({
+      parentOrg,
+      subOrg,
+      actualOrg: actualOrg || parentOrg,
+      orgId,
+      orgName: typeof (item as any).orgName === 'string' && (item as any).orgName.trim() ? (item as any).orgName.trim() : orgId,
+      selectedRole,
+      customRole,
+      displayRole,
+      systemRole: canonicalSysRole,
+      collegeId: typeof (item as any).collegeId === 'string' && (item as any).collegeId.trim() ? (item as any).collegeId.trim() : undefined,
+      organizationType: (item as any).organizationType === 'COLLEGE' || (item as any).organizationType === 'CENTRAL'
+        ? (item as any).organizationType
+        : undefined
+    });
+  }
+  return cleaned;
+}
 
 /**
  * GET /api/users
@@ -123,13 +165,20 @@ userController.post('/', requireAdmin, async (req: AuthenticatedRequest, res: Re
       });
     }
 
+    const additionalOrganizations = sanitizeAdditionalOrganizations(body.additionalOrganizations);
+    const additionalOrgSystemRoles = additionalOrganizations.map(a => a.systemRole).filter(Boolean);
+
     const primaryRole = typeof body.role === 'string' ? body.role.trim() : '';
-    const rawRoles: string[] =
-      Array.isArray(body.roles) && body.roles.length > 0
-        ? body.roles.map((r: any) => String(r).trim()).filter(Boolean)
-        : primaryRole
-          ? [primaryRole]
-          : [];
+    const rawRoles: string[] = Array.from(
+      new Set([
+        ...(Array.isArray(body.roles) && body.roles.length > 0
+          ? body.roles.map((r: any) => String(r).trim()).filter(Boolean)
+          : primaryRole
+            ? [primaryRole]
+            : []),
+        ...additionalOrgSystemRoles
+      ])
+    );
 
     if (!primaryRole || rawRoles.length === 0 || !rawRoles.every(r => isOfficialEndUserRole(r))) {
       return res.status(400).json({
@@ -206,6 +255,7 @@ userController.post('/', requireAdmin, async (req: AuthenticatedRequest, res: Re
       role: canonicalPrimary,
       roles: canonicalRoles,
       activeRole: canonicalPrimary,
+      additionalOrganizations,
       isActive: body.isActive !== false,
       createdDate
     });
@@ -395,13 +445,23 @@ userController.put('/:id', requireAuth, async (req: AuthenticatedRequest, res: R
       }
     }
 
+    const nextAdditionalOrgs =
+      body.additionalOrganizations !== undefined
+        ? sanitizeAdditionalOrganizations(body.additionalOrganizations)
+        : (existing.additionalOrganizations || []);
+    const additionalOrgSystemRoles = nextAdditionalOrgs.map(a => a.systemRole).filter(Boolean);
+
     const nextRole = typeof body.role === 'string' && body.role.trim() ? body.role.trim() : existing.role;
-    const nextRoles: string[] =
-      Array.isArray(body.roles) && body.roles.length > 0
-        ? Array.from(new Set(body.roles.map((r: any) => String(r).trim()).filter(Boolean)))
-        : existing.roles && existing.roles.length > 0
-          ? existing.roles
-          : [nextRole];
+    const nextRoles: string[] = Array.from(
+      new Set([
+        ...(Array.isArray(body.roles) && body.roles.length > 0
+          ? body.roles.map((r: any) => String(r).trim()).filter(Boolean)
+          : existing.roles && existing.roles.length > 0
+            ? existing.roles
+            : [nextRole]),
+        ...additionalOrgSystemRoles
+      ])
+    );
 
     // Validate role changes against the 6 official end-user roles
     if (body.role !== undefined || body.roles !== undefined) {
@@ -456,6 +516,7 @@ userController.put('/:id', requireAuth, async (req: AuthenticatedRequest, res: R
       role: canonicalNextRole,
       roles: finalSavedRoles,
       activeRole: canonicalNextRole,
+      additionalOrganizations: nextAdditionalOrgs,
       isActive: body.isActive !== undefined ? Boolean(body.isActive) : existing.isActive
     });
 

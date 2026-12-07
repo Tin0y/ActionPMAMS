@@ -31,6 +31,7 @@ export class UserRepository {
           org_id_code as "orgId",
           parent_org as "parentOrg",
           actual_org as "actualOrg",
+          COALESCE(additional_organizations, '[]'::jsonb) as "additionalOrganizations",
           display_role as "displayRole",
           COALESCE(is_active, true) as "isActive",
           COALESCE(must_change_password, false) as "mustChangePassword",
@@ -71,6 +72,7 @@ export class UserRepository {
             displayRole: row.displayRole || seedMatch?.displayRole || row.role,
             parentOrg: row.parentOrg || seedMatch?.parentOrg || '',
             actualOrg: row.actualOrg || seedMatch?.actualOrg || '',
+            additionalOrganizations: Array.isArray(row.additionalOrganizations) ? row.additionalOrganizations : [],
             bio: row.bio ?? seedMatch?.bio ?? '',
             isActive: row.isActive !== false,
             mustChangePassword: Boolean(row.mustChangePassword),
@@ -193,6 +195,7 @@ export class UserRepository {
       ...user,
       role: canonicalRole,
       roles: userRoles,
+      additionalOrganizations: Array.isArray(user.additionalOrganizations) ? user.additionalOrganizations : [],
       username: user.username || user.email.split('@')[0],
       studentId: user.studentId || '',
       isActive: user.isActive !== false,
@@ -206,7 +209,7 @@ export class UserRepository {
     const sql = `
       INSERT INTO apmams.users (
         organization_id, role_id, first_name, last_name, email, is_active,
-        app_user_id, org_id_code, role_code, display_role, parent_org, actual_org,
+        app_user_id, org_id_code, role_code, display_role, parent_org, actual_org, additional_organizations,
         avatar, bio, username, student_id, roles, password_hash, must_change_password, password_updated_at, created_at
       ) VALUES (
         (SELECT organization_id FROM apmams.organizations WHERE acronym = ${sqlEscape(cleanUser.orgId)} LIMIT 1),
@@ -221,6 +224,7 @@ export class UserRepository {
         ${sqlText(cleanUser.displayRole || cleanUser.role)},
         ${sqlText(cleanUser.parentOrg || '')},
         ${sqlText(cleanUser.actualOrg || '')},
+        ${sqlEscape(cleanUser.additionalOrganizations || [])},
         ${sqlText(cleanUser.avatar || '')},
         ${sqlText(cleanUser.bio || '')},
         ${sqlText(cleanUser.username || '')},
@@ -258,6 +262,9 @@ export class UserRepository {
       id,
       role: canonicalRole,
       roles: userRoles,
+      additionalOrganizations: Array.isArray(user.additionalOrganizations)
+        ? user.additionalOrganizations
+        : (existing?.additionalOrganizations || []),
       username: user.username || user.email.split('@')[0],
       studentId: user.studentId || '',
       isActive: user.isActive !== false,
@@ -292,6 +299,7 @@ export class UserRepository {
         display_role = ${sqlText(cleanUser.displayRole || cleanUser.role)},
         parent_org = ${sqlText(cleanUser.parentOrg || '')},
         actual_org = ${sqlText(cleanUser.actualOrg || '')},
+        additional_organizations = ${sqlEscape(cleanUser.additionalOrganizations || [])},
         avatar = ${sqlText(cleanUser.avatar || '')},
         bio = ${sqlText(cleanUser.bio || '')},
         username = ${sqlText(cleanUser.username || '')},

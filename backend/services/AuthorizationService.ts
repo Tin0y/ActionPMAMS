@@ -218,6 +218,32 @@ export function resolveDeanCollegeId(user: UserAccount): string {
   return '';
 }
 
+function getUserAssociatedOrgIds(user: UserAccount | null | undefined, filterRole?: UserRole): string[] {
+  if (!user) return [];
+  const ids: string[] = [];
+  const pushValid = (val?: string | null) => {
+    if (!val) return;
+    const upper = val.trim().toUpperCase();
+    if (!upper || ['ALL', 'ADMIN', 'COLLEGE'].includes(upper)) return;
+    ids.push(val.trim());
+  };
+
+  if (!filterRole || user.role === filterRole || user.activeRole === filterRole) {
+    pushValid(user.orgId);
+    pushValid(user.collegeId);
+  }
+  if (Array.isArray(user.additionalOrganizations)) {
+    for (const aff of user.additionalOrganizations) {
+      if (!aff) continue;
+      if (filterRole && aff.systemRole && aff.systemRole !== filterRole) continue;
+      pushValid(aff.orgId);
+      pushValid(aff.actualOrg);
+      pushValid(aff.collegeId);
+    }
+  }
+  return ids;
+}
+
 /**
  * Determines whether the authenticated user is permitted to view an organization's
  * private internal data (members list, accreditation attachments, restricted activity forms/remarks).
@@ -235,19 +261,20 @@ export function canViewOrgPrivateData(
     return true;
   }
 
-  // College Dean: only college organizations belonging to their assigned college
+  // College Dean: only college organizations belonging to their assigned college(s)
   if (activeRole === 'ROLE_DEAN') {
     if (!isCollegeOrg(targetOrgId)) return false;
     const deanCollege = resolveDeanCollegeId(user);
-    return Boolean(deanCollege) && isSameOrg(deanCollege, targetOrgId);
+    if (Boolean(deanCollege) && isSameOrg(deanCollege, targetOrgId)) return true;
+    return getUserAssociatedOrgIds(user, 'ROLE_DEAN').some(org => isSameOrg(org, targetOrgId));
   }
 
-  // Organization Adviser or Organization Officer: strictly their own assigned organization
+  // Organization Adviser or Organization Officer: primary or additional assigned organizations
   if (activeRole === 'ROLE_ADVISER' || activeRole === 'ROLE_ORGANIZATION') {
-    if (!user.orgId || user.orgId === 'ALL' || user.orgId === 'ADMIN' || user.orgId === 'COLLEGE') {
-      return false;
+    if (user.orgId && !['ALL', 'ADMIN', 'COLLEGE'].includes(user.orgId.toUpperCase()) && isSameOrg(user.orgId, targetOrgId)) {
+      return true;
     }
-    return isSameOrg(user.orgId, targetOrgId);
+    return getUserAssociatedOrgIds(user).some(org => isSameOrg(org, targetOrgId));
   }
 
   return false;
@@ -262,7 +289,8 @@ export function isUserTaggedInActivity(
   activity: Activity | null | undefined
 ): boolean {
   if (!user || !activity) return false;
-  return isActivityTaggedForOrg(activity, user.orgId);
+  if (isActivityTaggedForOrg(activity, user.orgId)) return true;
+  return getUserAssociatedOrgIds(user).some(org => isActivityTaggedForOrg(activity, org));
 }
 
 /**
@@ -277,10 +305,10 @@ export function canModifyOrgActivity(
   const activeRole = getActiveSessionRole(user);
   if (activeRole === 'ROLE_ADMIN') return true;
   if (activeRole === 'ROLE_ORGANIZATION') {
-    if (!user.orgId || user.orgId === 'ALL' || user.orgId === 'ADMIN' || user.orgId === 'COLLEGE') {
-      return false;
+    if (user.orgId && !['ALL', 'ADMIN', 'COLLEGE'].includes(user.orgId.toUpperCase()) && isSameOrg(user.orgId, targetOrgId)) {
+      return true;
     }
-    return isSameOrg(user.orgId, targetOrgId);
+    return getUserAssociatedOrgIds(user, 'ROLE_ORGANIZATION').some(org => isSameOrg(org, targetOrgId));
   }
   return false;
 }

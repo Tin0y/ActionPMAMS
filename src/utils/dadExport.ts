@@ -2,9 +2,25 @@ import { Activity, ActivityDesignForm } from '../types';
 import { isCollegeOrg } from '../data/initialData';
 import { MSUN_HEADER_IMG, MSUN_FOOTER_IMG } from './msunHeaderFooter';
 import { downloadHtmlDocumentAsPdf } from './htmlToPdfDownload';
-import { resolveDadPreparedBySignatory, resolveDadOrgAcronym, getDadControlNo, resolveDadPoeLine } from './dadSignatories';
+import {
+  resolveDadPreparedBySignatory,
+  resolveDadAdviserSignatory,
+  resolveDadDeanSignatory,
+  resolveDadSignatoryRows,
+  resolveDadOrgAcronym,
+  getDadControlNo,
+  resolveDadPoeLine
+} from './dadSignatories';
 export { downloadDadAsDocx, generateDadDocxBlob } from './dadDocxExport';
-export { resolveDadPreparedBySignatory, resolveDadOrgAcronym, getDadControlNo, resolveDadPoeLine } from './dadSignatories';
+export {
+  resolveDadPreparedBySignatory,
+  resolveDadAdviserSignatory,
+  resolveDadDeanSignatory,
+  resolveDadSignatoryRows,
+  resolveDadOrgAcronym,
+  getDadControlNo,
+  resolveDadPoeLine
+} from './dadSignatories';
 
 function escapeHtml(str: any): string {
   if (!str) return '';
@@ -21,7 +37,12 @@ function escapeHtml(str: any): string {
  * Mindanao State University at Naawan Detailed Activity Design (DAD) form
  * matching the visual reference screenshots.
  */
-export function generateDadHtml(activity: Activity, formOverrides?: Partial<ActivityDesignForm>): string {
+export function generateDadHtml(
+  activity: Activity,
+  formOverrides?: Partial<ActivityDesignForm>,
+  options?: { includeTriplicateNotice?: boolean }
+): string {
+  const includeTriplicateNotice = options?.includeTriplicateNotice === true;
   const form: Partial<ActivityDesignForm> = {
     ...(activity.designForm || {}),
     ...(formOverrides || {})
@@ -316,7 +337,7 @@ export function generateDadHtml(activity: Activity, formOverrides?: Partial<Acti
 
   const userSdgs = form.sdgsAchieved || [];
 
-  const { name: preparedByName, role: preparedByRole } = resolveDadPreparedBySignatory(activity, form);
+  const signatoryRows = resolveDadSignatoryRows(activity, form);
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -379,7 +400,7 @@ export function generateDadHtml(activity: Activity, formOverrides?: Partial<Acti
     .header-banner-box {
       width: 100%;
       text-align: center;
-      margin-bottom: 6px;
+      margin-bottom: 1px;
     }
     .header-banner-box img.header-banner {
       width: 100%;
@@ -455,8 +476,16 @@ export function generateDadHtml(activity: Activity, formOverrides?: Partial<Acti
       font-size: 8pt;
       font-style: italic;
       color: #334155;
-      line-height: 1.25;
-      margin-bottom: 8px;
+      line-height: 1.2;
+      margin-top: 0;
+      margin-bottom: 6px;
+    }
+    .dad-control-code {
+      font-weight: 700;
+      font-style: normal;
+      font-size: 8.5pt;
+      color: #0f172a;
+      letter-spacing: 0.2px;
     }
     .doc-main-title {
       text-align: center;
@@ -659,13 +688,15 @@ export function generateDadHtml(activity: Activity, formOverrides?: Partial<Acti
           <td class="doc-body-cell">
             <div id="page-content">
 
-              <!-- Triplicate Notice -->
+              <!-- Document Control Code (and optional Triplicate Notice) -->
               <div class="triplicate-notice">
-    <div>${controlNo}</div>
+    <div class="dad-control-code">${escapeHtml(controlNo)}</div>
+    ${includeTriplicateNotice ? `
     <div>Produced in TRIPLICATE. One Copy for OME.</div>
     <div>A copy for the office conducting the activity.</div>
     <div>And a copy for admin document attachment.</div>
     <div>Follow the order of signatories for the process flow.</div>
+    ` : ''}
   </div>
 
   <!-- Document Title -->
@@ -938,42 +969,22 @@ export function generateDadHtml(activity: Activity, formOverrides?: Partial<Acti
   <!-- Signatories Block (Outside of table as requested) -->
   <table class="signatories-table" style="width: 100%; border: none !important; margin-top: 24px; margin-bottom: 12px; page-break-inside: avoid; break-inside: avoid;">
     <tbody>
+      ${signatoryRows.map((row) => `
       <tr>
         <td style="width: 50%; vertical-align: top; padding: 10px 14px; border: none !important;">
-          <div style="font-size: 8.5pt; color: #475569;">(1) &nbsp;&nbsp; Prepared by:</div>
-          <div class="sig-name">${preparedByName}</div>
-          <div class="sig-role">${preparedByRole}</div>
+          <div style="font-size: 8.5pt; color: #475569;">(${row.left.num}) &nbsp;&nbsp; ${escapeHtml(row.left.label)}</div>
+          <div class="sig-name">${escapeHtml(row.left.name)}</div>
+          <div class="sig-role">${escapeHtml(row.left.role)}</div>
         </td>
         <td style="width: 50%; vertical-align: top; padding: 10px 14px; border: none !important;">
-          <div style="font-size: 8.5pt; color: #475569;">(4) &nbsp;&nbsp; Funds Cleared by:</div>
-          <div class="sig-name">RHODA D. PERPETUA, CPA</div>
-          <div class="sig-role">Vice Chancellor for Administration and Finance</div>
+          ${row.right ? `
+          <div style="font-size: 8.5pt; color: #475569;">(${row.right.num}) &nbsp;&nbsp; ${escapeHtml(row.right.label)}</div>
+          <div class="sig-name">${escapeHtml(row.right.name)}</div>
+          <div class="sig-role">${escapeHtml(row.right.role)}</div>
+          ` : ''}
         </td>
       </tr>
-      <tr>
-        <td style="width: 50%; vertical-align: top; padding: 10px 14px; border: none !important;">
-          <div style="font-size: 8.5pt; color: #475569;">(2) &nbsp;&nbsp; Reviewed by:</div>
-          <div class="sig-name">SYLVIA C. LABIAL, RPM</div>
-          <div class="sig-role">Director, OSD</div>
-        </td>
-        <td style="width: 50%; vertical-align: top; padding: 10px 14px; border: none !important;">
-          <div style="font-size: 8.5pt; color: #475569;">(5) &nbsp;&nbsp; Approved by:</div>
-          <div class="sig-name">ELNOR C. ROA, PhD</div>
-          <div class="sig-role">Chancellor</div>
-        </td>
-      </tr>
-      <tr>
-        <td style="width: 50%; vertical-align: top; padding: 10px 14px; border: none !important;">
-          <div style="font-size: 8.5pt; color: #475569;">(3) &nbsp;&nbsp; Endorsed by:</div>
-          <div class="sig-name">ARLEEN B. UY, MPA</div>
-          <div class="sig-role">Vice Chancellor for Student Affairs and Services</div>
-        </td>
-        <td style="width: 50%; vertical-align: top; padding: 10px 14px; border: none !important;">
-          <div style="font-size: 8.5pt; color: #475569;">(6) &nbsp;&nbsp; Recorded by:</div>
-          <div class="sig-name">RAFAEL J. VICENTE</div>
-          <div class="sig-role">Monitoring and Evaluation Personnel</div>
-        </td>
-      </tr>
+      `).join('')}
     </tbody>
   </table>
 

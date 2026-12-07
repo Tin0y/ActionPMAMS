@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue';
-import { UserAccount, UserRole, OrgId, Activity, StudentOrganization, formatUserRole } from '../types';
+import { UserAccount, UserRole, OrgId, Activity, StudentOrganization, AdditionalOrgAffiliation, formatUserRole } from '../types';
 import {
   Users,
   UserPlus,
@@ -26,7 +26,9 @@ import {
   FileText,
   IdCard,
   Info,
-  Loader2
+  Loader2,
+  Plus,
+  Trash2
 } from 'lucide-vue-next';
 import { ORGANIZATIONS, INITIAL_USER_ACCOUNTS } from '../data/initialData';
 import { isCustomAvatarUrl } from '../services/auth';
@@ -112,6 +114,22 @@ const showCreateConfirmPassword = ref(false);
 const showEditPassword = ref(false);
 const showEditConfirmPassword = ref(false);
 
+interface AdditionalOrgFormRow {
+  organization: string;
+  subOrg: string;
+  selectedRole: string;
+  customRole: string;
+}
+
+const getOrgConfigByValue = (orgVal: string) =>
+  allOrgOptions.value.find(o => o.value === orgVal);
+
+const getSubOrgsForValue = (orgVal: string) =>
+  getOrgConfigByValue(orgVal)?.subOrgs || [];
+
+const getRolesForValue = (orgVal: string) =>
+  getOrgConfigByValue(orgVal)?.roles || [];
+
 // Form for create
 const createForm = ref<{
   studentId: string;
@@ -123,6 +141,7 @@ const createForm = ref<{
   subOrg: string;
   selectedRole: string;
   customRole: string;
+  additionalOrgs: AdditionalOrgFormRow[];
   assignedRoles: UserRole[];
   isActive: boolean;
   password: string;
@@ -138,6 +157,7 @@ const createForm = ref<{
   subOrg: '',
   selectedRole: '',
   customRole: '',
+  additionalOrgs: [],
   assignedRoles: [],
   isActive: true,
   password: '',
@@ -226,6 +246,45 @@ const toggleCreateAssignedRole = (role: UserRole) => {
   delete createErrors.value.assignedRoles;
 };
 
+const addCreateAdditionalOrg = () => {
+  createForm.value.additionalOrgs.push({
+    organization: '',
+    subOrg: '',
+    selectedRole: '',
+    customRole: ''
+  });
+};
+
+const removeCreateAdditionalOrg = (idx: number) => {
+  createForm.value.additionalOrgs.splice(idx, 1);
+  delete createErrors.value[`addOrg_${idx}_organization`];
+  delete createErrors.value[`addOrg_${idx}_subOrg`];
+  delete createErrors.value[`addOrg_${idx}_selectedRole`];
+  delete createErrors.value[`addOrg_${idx}_customRole`];
+};
+
+const handleCreateAdditionalOrgChange = (idx: number) => {
+  const row = createForm.value.additionalOrgs[idx];
+  if (!row) return;
+  row.subOrg = '';
+  row.selectedRole = '';
+  row.customRole = '';
+  delete createErrors.value[`addOrg_${idx}_organization`];
+  delete createErrors.value[`addOrg_${idx}_subOrg`];
+  delete createErrors.value[`addOrg_${idx}_selectedRole`];
+  delete createErrors.value[`addOrg_${idx}_customRole`];
+};
+
+const handleCreateAdditionalRoleChange = (idx: number) => {
+  const row = createForm.value.additionalOrgs[idx];
+  if (!row) return;
+  if (row.selectedRole !== 'Others') {
+    row.customRole = '';
+  }
+  delete createErrors.value[`addOrg_${idx}_selectedRole`];
+  delete createErrors.value[`addOrg_${idx}_customRole`];
+};
+
 const handleOpenCreate = () => {
   createForm.value = {
     studentId: '',
@@ -237,6 +296,7 @@ const handleOpenCreate = () => {
     subOrg: '',
     selectedRole: '',
     customRole: '',
+    additionalOrgs: [],
     assignedRoles: [],
     isActive: true,
     password: '',
@@ -279,6 +339,33 @@ const handleSaveCreate = () => {
   if (createIsOthersRole.value && !createForm.value.customRole.trim()) {
     errs.customRole = 'Please specify the custom role.';
   }
+
+  // Validate additional organizations
+  const createPrimaryActualKey = `${createForm.value.organization}::${createHasSubOrgs.value && createForm.value.subOrg && createForm.value.subOrg !== createForm.value.organization ? createForm.value.subOrg : createForm.value.organization}`.toLowerCase();
+  const seenCreateOrgKeys = new Set<string>(createForm.value.organization ? [createPrimaryActualKey] : []);
+  createForm.value.additionalOrgs.forEach((row, idx) => {
+    const subOrgs = getSubOrgsForValue(row.organization);
+    if (!row.organization) {
+      errs[`addOrg_${idx}_organization`] = 'Please select an Organization / Office.';
+    } else {
+      const actualKey = `${row.organization}::${subOrgs.length > 0 && row.subOrg && row.subOrg !== row.organization ? row.subOrg : row.organization}`.toLowerCase();
+      if (seenCreateOrgKeys.has(actualKey)) {
+        errs[`addOrg_${idx}_organization`] = 'This organization is already assigned to this account.';
+      } else {
+        seenCreateOrgKeys.add(actualKey);
+      }
+    }
+    if (subOrgs.length > 0 && !row.subOrg) {
+      errs[`addOrg_${idx}_subOrg`] = 'Please select a Sub-Organization.';
+    }
+    if (!row.selectedRole) {
+      errs[`addOrg_${idx}_selectedRole`] = 'Please select a Role.';
+    }
+    if (row.selectedRole === 'Others' && !row.customRole.trim()) {
+      errs[`addOrg_${idx}_customRole`] = 'Please specify the custom role.';
+    }
+  });
+
   if (!createForm.value.password.trim()) {
     errs.password = 'Password is required.';
   } else if (createForm.value.password.length < 8) {
@@ -304,12 +391,39 @@ const handleSaveCreate = () => {
     allOrgOptions.value
   );
 
+  const resolvedAdditionalOrgs: AdditionalOrgAffiliation[] = createForm.value.additionalOrgs.map((row) => {
+    const rowDetails = resolveAccountSystemDetails(
+      row.organization,
+      row.selectedRole,
+      row.customRole,
+      allOrgOptions.value
+    );
+    const rowSubOrgs = getSubOrgsForValue(row.organization);
+    const rawRowSub = rowSubOrgs.length > 0 ? row.subOrg : undefined;
+    const isRowDirect = !rawRowSub || rawRowSub === row.organization;
+    return {
+      parentOrg: row.organization,
+      subOrg: isRowDirect ? undefined : rawRowSub,
+      actualOrg: isRowDirect ? row.organization : rawRowSub!,
+      orgId: rowDetails.orgId,
+      orgName: rowDetails.orgName,
+      selectedRole: row.selectedRole,
+      customRole: row.selectedRole === 'Others' ? row.customRole.trim() : undefined,
+      displayRole: rowDetails.displayRole,
+      systemRole: rowDetails.systemRole,
+      collegeId: rowDetails.collegeId,
+      organizationType: rowDetails.organizationType
+    };
+  });
+
   const primaryRole = details.systemRole;
+  const additionalOrgRoles = resolvedAdditionalOrgs.map(a => a.systemRole);
   const additionalRoles = createForm.value.assignedRoles.filter(
     r => normalizeCanonicalRole(r) !== primaryRole
   );
   const finalRoles = dedupeAssignedRoles([
     primaryRole,
+    ...additionalOrgRoles,
     ...additionalRoles
   ]);
   const selectedParentOrg = createForm.value.organization;
@@ -344,6 +458,7 @@ const handleSaveCreate = () => {
       orgName: details.orgName,
       collegeId: details.collegeId,
       organizationType: details.organizationType,
+      additionalOrganizations: resolvedAdditionalOrgs,
       isActive: createForm.value.isActive,
       avatar: (createForm.value.firstName.trim()[0] + createForm.value.lastName.trim()[0]).toUpperCase()
     },
@@ -366,6 +481,7 @@ const editForm = ref<{
   subOrg: string;
   selectedRole: string;
   customRole: string;
+  additionalOrgs: AdditionalOrgFormRow[];
   assignedRoles: UserRole[];
   isActive: boolean;
   newPassword: string;
@@ -380,6 +496,7 @@ const editForm = ref<{
   subOrg: '',
   selectedRole: '',
   customRole: '',
+  additionalOrgs: [],
   assignedRoles: [],
   isActive: true,
   newPassword: '',
@@ -446,6 +563,45 @@ const toggleEditAssignedRole = (role: UserRole) => {
   delete editErrors.value.assignedRoles;
 };
 
+const addEditAdditionalOrg = () => {
+  editForm.value.additionalOrgs.push({
+    organization: '',
+    subOrg: '',
+    selectedRole: '',
+    customRole: ''
+  });
+};
+
+const removeEditAdditionalOrg = (idx: number) => {
+  editForm.value.additionalOrgs.splice(idx, 1);
+  delete editErrors.value[`addOrg_${idx}_organization`];
+  delete editErrors.value[`addOrg_${idx}_subOrg`];
+  delete editErrors.value[`addOrg_${idx}_selectedRole`];
+  delete editErrors.value[`addOrg_${idx}_customRole`];
+};
+
+const handleEditAdditionalOrgChange = (idx: number) => {
+  const row = editForm.value.additionalOrgs[idx];
+  if (!row) return;
+  row.subOrg = '';
+  row.selectedRole = '';
+  row.customRole = '';
+  delete editErrors.value[`addOrg_${idx}_organization`];
+  delete editErrors.value[`addOrg_${idx}_subOrg`];
+  delete editErrors.value[`addOrg_${idx}_selectedRole`];
+  delete editErrors.value[`addOrg_${idx}_customRole`];
+};
+
+const handleEditAdditionalRoleChange = (idx: number) => {
+  const row = editForm.value.additionalOrgs[idx];
+  if (!row) return;
+  if (row.selectedRole !== 'Others') {
+    row.customRole = '';
+  }
+  delete editErrors.value[`addOrg_${idx}_selectedRole`];
+  delete editErrors.value[`addOrg_${idx}_customRole`];
+};
+
 let isHydratingEditForm = false;
 const isEditUsernameManuallyEdited = ref(false);
 const isEditEmailManuallyEdited = ref(false);
@@ -469,6 +625,15 @@ const handleOpenEdit = (acc: UserAccount) => {
     r => normalizeCanonicalRole(r) !== detectedPrimary
   );
 
+  const hydratedAdditionalOrgs: AdditionalOrgFormRow[] = Array.isArray(acc.additionalOrganizations)
+    ? acc.additionalOrganizations.map((a) => ({
+        organization: a.parentOrg || a.orgId || '',
+        subOrg: a.subOrg || (getSubOrgsForValue(a.parentOrg || a.orgId || '').length > 0 ? (a.actualOrg || a.parentOrg || '') : ''),
+        selectedRole: a.selectedRole || a.displayRole || '',
+        customRole: a.customRole || ''
+      }))
+    : [];
+
   editForm.value = {
     studentId: acc.studentId || '',
     firstName: acc.firstName || (acc.name ? acc.name.split(' ')[0] : ''),
@@ -479,6 +644,7 @@ const handleOpenEdit = (acc: UserAccount) => {
     subOrg: detected.subOrg,
     selectedRole: detected.selectedRole,
     customRole: detected.customRole,
+    additionalOrgs: hydratedAdditionalOrgs,
     assignedRoles: additionalRoles,
     isActive: acc.isActive,
     newPassword: '',
@@ -568,6 +734,33 @@ const handleSaveEdit = () => {
   if (editIsOthersRole.value && !editForm.value.customRole.trim()) {
     errs.customRole = 'Please specify the custom role.';
   }
+
+  // Validate additional organizations
+  const editPrimaryActualKey = `${editForm.value.organization}::${editHasSubOrgs.value && editForm.value.subOrg && editForm.value.subOrg !== editForm.value.organization ? editForm.value.subOrg : editForm.value.organization}`.toLowerCase();
+  const seenEditOrgKeys = new Set<string>(editForm.value.organization ? [editPrimaryActualKey] : []);
+  editForm.value.additionalOrgs.forEach((row, idx) => {
+    const subOrgs = getSubOrgsForValue(row.organization);
+    if (!row.organization) {
+      errs[`addOrg_${idx}_organization`] = 'Please select an Organization / Office.';
+    } else {
+      const actualKey = `${row.organization}::${subOrgs.length > 0 && row.subOrg && row.subOrg !== row.organization ? row.subOrg : row.organization}`.toLowerCase();
+      if (seenEditOrgKeys.has(actualKey)) {
+        errs[`addOrg_${idx}_organization`] = 'This organization is already assigned to this account.';
+      } else {
+        seenEditOrgKeys.add(actualKey);
+      }
+    }
+    if (subOrgs.length > 0 && !row.subOrg) {
+      errs[`addOrg_${idx}_subOrg`] = 'Please select a Sub-Organization.';
+    }
+    if (!row.selectedRole) {
+      errs[`addOrg_${idx}_selectedRole`] = 'Please select a Role.';
+    }
+    if (row.selectedRole === 'Others' && !row.customRole.trim()) {
+      errs[`addOrg_${idx}_customRole`] = 'Please specify the custom role.';
+    }
+  });
+
   if (editForm.value.newPassword || editForm.value.confirmNewPassword) {
     if (editForm.value.newPassword.length < 8) {
       errs.newPassword = 'Reset password must be at least 8 characters long.';
@@ -592,12 +785,39 @@ const handleSaveEdit = () => {
     allOrgOptions.value
   );
 
+  const resolvedAdditionalOrgs: AdditionalOrgAffiliation[] = editForm.value.additionalOrgs.map((row) => {
+    const rowDetails = resolveAccountSystemDetails(
+      row.organization,
+      row.selectedRole,
+      row.customRole,
+      allOrgOptions.value
+    );
+    const rowSubOrgs = getSubOrgsForValue(row.organization);
+    const rawRowSub = rowSubOrgs.length > 0 ? row.subOrg : undefined;
+    const isRowDirect = !rawRowSub || rawRowSub === row.organization;
+    return {
+      parentOrg: row.organization,
+      subOrg: isRowDirect ? undefined : rawRowSub,
+      actualOrg: isRowDirect ? row.organization : rawRowSub!,
+      orgId: rowDetails.orgId,
+      orgName: rowDetails.orgName,
+      selectedRole: row.selectedRole,
+      customRole: row.selectedRole === 'Others' ? row.customRole.trim() : undefined,
+      displayRole: rowDetails.displayRole,
+      systemRole: rowDetails.systemRole,
+      collegeId: rowDetails.collegeId,
+      organizationType: rowDetails.organizationType
+    };
+  });
+
   const primaryRole = details.systemRole;
+  const additionalOrgRoles = resolvedAdditionalOrgs.map(a => a.systemRole);
   const additionalRoles = editForm.value.assignedRoles.filter(
     r => normalizeCanonicalRole(r) !== primaryRole
   );
   const finalRoles = dedupeAssignedRoles([
     primaryRole,
+    ...additionalOrgRoles,
     ...additionalRoles
   ]);
 
@@ -640,6 +860,7 @@ const handleSaveEdit = () => {
     orgName: details.orgName,
     collegeId: details.collegeId,
     organizationType: details.organizationType,
+    additionalOrganizations: resolvedAdditionalOrgs,
     isActive: editForm.value.isActive,
     avatar: isCustomAvatarUrl(editingAccount.value.avatar)
       ? editingAccount.value.avatar
@@ -694,7 +915,10 @@ const matchesAccountSearch = (acc: UserAccount, rawQuery: string): boolean => {
     computedDisplayRole,
     canonicalRoleLabel,
     ...multiRoleLabels,
-    ...customAssignedRoles
+    ...customAssignedRoles,
+    ...(Array.isArray(acc.additionalOrganizations)
+      ? acc.additionalOrganizations.flatMap(a => [a.orgId, a.orgName, a.parentOrg, a.actualOrg, a.subOrg, a.displayRole, a.selectedRole])
+      : [])
   ];
 
   const haystacks = searchableFields
@@ -962,6 +1186,14 @@ const cancelDeactivateAccount = () => {
               <span v-if="isUserInSubOrg(user)" class="text-[10px] font-medium text-slate-600 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-md">
                 Under: <strong class="text-slate-800">{{ getUserParentOrg(user) }}</strong>
               </span>
+              <span
+                v-for="(addOrg, addIdx) in (user.additionalOrganizations || [])"
+                :key="`${user.id}-add-${addIdx}`"
+                class="text-[10px] font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-md"
+                :title="`Additional Organization: ${addOrg.actualOrg} — ${addOrg.displayRole}`"
+              >
+                + {{ addOrg.actualOrg }} ({{ addOrg.displayRole }})
+              </span>
               <span class="text-slate-400">• Created: {{ formatAccountCreatedDate(user.createdDate, user.email) }}</span>
             </p>
           </div>
@@ -1217,6 +1449,150 @@ const cancelDeactivateAccount = () => {
                 />
               </div>
               <p v-if="createErrors.customRole" class="text-[10px] text-rose-500 mt-1">{{ createErrors.customRole }}</p>
+            </div>
+          </div>
+
+          <!-- Additional Organizations (Multi-Organization Affiliation) -->
+          <div class="space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <label class="block text-xs font-semibold text-slate-700">
+                  Other Organizations <span class="text-[10px] font-normal text-slate-500">(Optional)</span>
+                </label>
+                <p class="text-[10px] text-slate-500">
+                  Assign additional organizations if this person belongs to more than one organization.
+                </p>
+              </div>
+              <button
+                type="button"
+                @click="addCreateAdditionalOrg"
+                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 transition-colors cursor-pointer shrink-0"
+              >
+                <Plus class="w-3.5 h-3.5" />
+                <span>Add Another Organization</span>
+              </button>
+            </div>
+
+            <div
+              v-for="(addRow, idx) in createForm.additionalOrgs"
+              :key="`create-add-org-${idx}`"
+              class="p-3 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2.5"
+            >
+              <div class="flex items-center justify-between">
+                <span class="text-[11px] font-bold text-slate-700 flex items-center gap-1.5">
+                  <Building2 class="w-3.5 h-3.5 text-blue-600" />
+                  <span>Additional Organization #{{ idx + 1 }}</span>
+                </span>
+                <button
+                  type="button"
+                  @click="removeCreateAdditionalOrg(idx)"
+                  class="inline-flex items-center gap-1 text-[10px] font-semibold text-rose-600 hover:text-rose-700 hover:bg-rose-50 px-2 py-0.5 rounded-lg transition-colors cursor-pointer"
+                  title="Remove organization"
+                >
+                  <Trash2 class="w-3 h-3" />
+                  <span>Remove</span>
+                </button>
+              </div>
+
+              <div :class="getSubOrgsForValue(addRow.organization).length > 0 ? 'grid grid-cols-1 sm:grid-cols-2 gap-2.5' : 'space-y-2.5'">
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Organization / Office <span class="text-rose-500">*</span>
+                  </label>
+                  <OrgSelectDropdown
+                    :id="`create-add-org-${idx}`"
+                    v-model="addRow.organization"
+                    :offices="universityOffices"
+                    :student-orgs="studentOrganizations"
+                    :has-error="Boolean(createErrors[`addOrg_${idx}_organization`])"
+                    @change="handleCreateAdditionalOrgChange(idx)"
+                  />
+                  <p v-if="createErrors[`addOrg_${idx}_organization`]" class="text-[10px] text-rose-500 mt-1">
+                    {{ createErrors[`addOrg_${idx}_organization`] }}
+                  </p>
+                </div>
+
+                <div v-if="getSubOrgsForValue(addRow.organization).length > 0">
+                  <label class="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Sub-Organization <span class="text-rose-500">*</span>
+                  </label>
+                  <div class="relative">
+                    <Layers class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <select
+                      v-model="addRow.subOrg"
+                      @change="delete createErrors[`addOrg_${idx}_subOrg`]"
+                      class="w-full pl-9 pr-8 py-2 text-xs border rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white appearance-none transition-colors"
+                      :class="createErrors[`addOrg_${idx}_subOrg`] ? 'border-rose-400 ring-1 ring-rose-200 bg-rose-50/20' : 'border-slate-200'"
+                    >
+                      <option value="" disabled>Select Sub-Organization</option>
+                      <option
+                        v-for="sub in getSubOrgsForValue(addRow.organization)"
+                        :key="sub.value"
+                        :value="sub.value"
+                      >
+                        {{ sub.label }}
+                      </option>
+                    </select>
+                    <ChevronDown class="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  </div>
+                  <p v-if="createErrors[`addOrg_${idx}_subOrg`]" class="text-[10px] text-rose-500 mt-1">
+                    {{ createErrors[`addOrg_${idx}_subOrg`] }}
+                  </p>
+                </div>
+              </div>
+
+              <div :class="addRow.selectedRole === 'Others' ? 'grid grid-cols-1 sm:grid-cols-2 gap-2.5' : 'space-y-2.5'">
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Role <span class="text-rose-500">*</span>
+                  </label>
+                  <div class="relative">
+                    <ShieldCheck class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <select
+                      v-model="addRow.selectedRole"
+                      :disabled="!addRow.organization"
+                      @change="handleCreateAdditionalRoleChange(idx)"
+                      class="w-full pl-9 pr-8 py-2 text-xs border rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white appearance-none transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                      :class="createErrors[`addOrg_${idx}_selectedRole`] ? 'border-rose-400 ring-1 ring-rose-200 bg-rose-50/20' : 'border-slate-200'"
+                    >
+                      <option value="" disabled>
+                        {{ !addRow.organization ? 'Select Organization / Office first' : 'Select Role' }}
+                      </option>
+                      <option
+                        v-for="roleOpt in getRolesForValue(addRow.organization)"
+                        :key="roleOpt"
+                        :value="roleOpt"
+                      >
+                        {{ roleOpt }}
+                      </option>
+                    </select>
+                    <ChevronDown class="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  </div>
+                  <p v-if="createErrors[`addOrg_${idx}_selectedRole`]" class="text-[10px] text-rose-500 mt-1">
+                    {{ createErrors[`addOrg_${idx}_selectedRole`] }}
+                  </p>
+                </div>
+
+                <div v-if="addRow.selectedRole === 'Others'">
+                  <label class="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Specify Role <span class="text-rose-500">*</span>
+                  </label>
+                  <div class="relative">
+                    <FileText class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      v-model="addRow.customRole"
+                      type="text"
+                      placeholder="e.g. Member / Coordinator"
+                      @input="delete createErrors[`addOrg_${idx}_customRole`]"
+                      class="w-full pl-9 pr-3 py-2 text-xs border rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white transition-colors"
+                      :class="createErrors[`addOrg_${idx}_customRole`] ? 'border-rose-400 ring-1 ring-rose-200 bg-rose-50/20' : 'border-slate-200'"
+                    />
+                  </div>
+                  <p v-if="createErrors[`addOrg_${idx}_customRole`]" class="text-[10px] text-rose-500 mt-1">
+                    {{ createErrors[`addOrg_${idx}_customRole`] }}
+                  </p>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -1607,6 +1983,150 @@ const cancelDeactivateAccount = () => {
             </div>
           </div>
 
+          <!-- Additional Organizations (Multi-Organization Affiliation) -->
+          <div class="space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <label class="block text-xs font-semibold text-slate-700">
+                  Other Organizations <span class="text-[10px] font-normal text-slate-500">(Optional)</span>
+                </label>
+                <p class="text-[10px] text-slate-500">
+                  Assign additional organizations if this person belongs to more than one organization.
+                </p>
+              </div>
+              <button
+                type="button"
+                @click="addEditAdditionalOrg"
+                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 transition-colors cursor-pointer shrink-0"
+              >
+                <Plus class="w-3.5 h-3.5" />
+                <span>Add Another Organization</span>
+              </button>
+            </div>
+
+            <div
+              v-for="(addRow, idx) in editForm.additionalOrgs"
+              :key="`edit-add-org-${idx}`"
+              class="p-3 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2.5"
+            >
+              <div class="flex items-center justify-between">
+                <span class="text-[11px] font-bold text-slate-700 flex items-center gap-1.5">
+                  <Building2 class="w-3.5 h-3.5 text-blue-600" />
+                  <span>Additional Organization #{{ idx + 1 }}</span>
+                </span>
+                <button
+                  type="button"
+                  @click="removeEditAdditionalOrg(idx)"
+                  class="inline-flex items-center gap-1 text-[10px] font-semibold text-rose-600 hover:text-rose-700 hover:bg-rose-50 px-2 py-0.5 rounded-lg transition-colors cursor-pointer"
+                  title="Remove organization"
+                >
+                  <Trash2 class="w-3 h-3" />
+                  <span>Remove</span>
+                </button>
+              </div>
+
+              <div :class="getSubOrgsForValue(addRow.organization).length > 0 ? 'grid grid-cols-1 sm:grid-cols-2 gap-2.5' : 'space-y-2.5'">
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Organization / Office <span class="text-rose-500">*</span>
+                  </label>
+                  <OrgSelectDropdown
+                    :id="`edit-add-org-${idx}`"
+                    v-model="addRow.organization"
+                    :offices="universityOffices"
+                    :student-orgs="studentOrganizations"
+                    :has-error="Boolean(editErrors[`addOrg_${idx}_organization`])"
+                    @change="handleEditAdditionalOrgChange(idx)"
+                  />
+                  <p v-if="editErrors[`addOrg_${idx}_organization`]" class="text-[10px] text-rose-500 mt-1">
+                    {{ editErrors[`addOrg_${idx}_organization`] }}
+                  </p>
+                </div>
+
+                <div v-if="getSubOrgsForValue(addRow.organization).length > 0">
+                  <label class="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Sub-Organization <span class="text-rose-500">*</span>
+                  </label>
+                  <div class="relative">
+                    <Layers class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <select
+                      v-model="addRow.subOrg"
+                      @change="delete editErrors[`addOrg_${idx}_subOrg`]"
+                      class="w-full pl-9 pr-8 py-2 text-xs border rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white appearance-none transition-colors"
+                      :class="editErrors[`addOrg_${idx}_subOrg`] ? 'border-rose-400 ring-1 ring-rose-200 bg-rose-50/20' : 'border-slate-200'"
+                    >
+                      <option value="" disabled>Select Sub-Organization</option>
+                      <option
+                        v-for="sub in getSubOrgsForValue(addRow.organization)"
+                        :key="sub.value"
+                        :value="sub.value"
+                      >
+                        {{ sub.label }}
+                      </option>
+                    </select>
+                    <ChevronDown class="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  </div>
+                  <p v-if="editErrors[`addOrg_${idx}_subOrg`]" class="text-[10px] text-rose-500 mt-1">
+                    {{ editErrors[`addOrg_${idx}_subOrg`] }}
+                  </p>
+                </div>
+              </div>
+
+              <div :class="addRow.selectedRole === 'Others' ? 'grid grid-cols-1 sm:grid-cols-2 gap-2.5' : 'space-y-2.5'">
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Role <span class="text-rose-500">*</span>
+                  </label>
+                  <div class="relative">
+                    <ShieldCheck class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <select
+                      v-model="addRow.selectedRole"
+                      :disabled="!addRow.organization"
+                      @change="handleEditAdditionalRoleChange(idx)"
+                      class="w-full pl-9 pr-8 py-2 text-xs border rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white appearance-none transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                      :class="editErrors[`addOrg_${idx}_selectedRole`] ? 'border-rose-400 ring-1 ring-rose-200 bg-rose-50/20' : 'border-slate-200'"
+                    >
+                      <option value="" disabled>
+                        {{ !addRow.organization ? 'Select Organization / Office first' : 'Select Role' }}
+                      </option>
+                      <option
+                        v-for="roleOpt in getRolesForValue(addRow.organization)"
+                        :key="roleOpt"
+                        :value="roleOpt"
+                      >
+                        {{ roleOpt }}
+                      </option>
+                    </select>
+                    <ChevronDown class="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  </div>
+                  <p v-if="editErrors[`addOrg_${idx}_selectedRole`]" class="text-[10px] text-rose-500 mt-1">
+                    {{ editErrors[`addOrg_${idx}_selectedRole`] }}
+                  </p>
+                </div>
+
+                <div v-if="addRow.selectedRole === 'Others'">
+                  <label class="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Specify Role <span class="text-rose-500">*</span>
+                  </label>
+                  <div class="relative">
+                    <FileText class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      v-model="addRow.customRole"
+                      type="text"
+                      placeholder="e.g. Member / Coordinator"
+                      @input="delete editErrors[`addOrg_${idx}_customRole`]"
+                      class="w-full pl-9 pr-3 py-2 text-xs border rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white transition-colors"
+                      :class="editErrors[`addOrg_${idx}_customRole`] ? 'border-rose-400 ring-1 ring-rose-200 bg-rose-50/20' : 'border-slate-200'"
+                    />
+                  </div>
+                  <p v-if="editErrors[`addOrg_${idx}_customRole`]" class="text-[10px] text-rose-500 mt-1">
+                    {{ editErrors[`addOrg_${idx}_customRole`] }}
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <!-- Multiple Assigned Roles (Add or Remove Roles on Existing Account) -->
           <div>
             <div class="flex items-center justify-between mb-1.5">
@@ -1903,6 +2423,34 @@ const cancelDeactivateAccount = () => {
                 <div class="w-full pl-9 pr-3 py-2 text-xs border border-slate-200 rounded-xl bg-slate-50 text-slate-800 font-medium truncate">
                   {{ getUserParentOrg(viewingAccount) }}
                 </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Additional Organizations (View Mode) -->
+          <div v-if="viewingAccount.additionalOrganizations && viewingAccount.additionalOrganizations.length > 0">
+            <div class="flex items-center justify-between mb-1.5">
+              <label class="block text-xs font-semibold text-slate-700">Additional Organizations</label>
+              <span class="text-[10px] text-indigo-700 font-bold bg-indigo-50 border border-indigo-200 px-1.5 py-0.2 rounded">
+                +{{ viewingAccount.additionalOrganizations.length }} {{ viewingAccount.additionalOrganizations.length > 1 ? 'Organizations' : 'Organization' }}
+              </span>
+            </div>
+            <div class="space-y-1.5 p-2.5 rounded-xl border border-slate-200 bg-slate-50">
+              <div
+                v-for="(addOrg, idx) in viewingAccount.additionalOrganizations"
+                :key="`view-add-org-${idx}`"
+                class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs"
+              >
+                <div class="flex items-center gap-1.5 min-w-0">
+                  <Building2 class="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                  <span class="font-bold text-slate-800 truncate">{{ addOrg.actualOrg }}</span>
+                  <span v-if="addOrg.subOrg && addOrg.parentOrg && addOrg.subOrg !== addOrg.parentOrg" class="text-[10px] text-slate-500 truncate">
+                    ({{ addOrg.parentOrg }})
+                  </span>
+                </div>
+                <span class="text-[10px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200 px-2 py-0.5 rounded-md shrink-0">
+                  {{ addOrg.displayRole }}
+                </span>
               </div>
             </div>
           </div>

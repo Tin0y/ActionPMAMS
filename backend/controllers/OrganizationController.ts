@@ -2,8 +2,9 @@ import { Router, Request, Response } from 'express';
 import { organizationRepository } from '../repositories/OrganizationRepository';
 import { userRepository } from '../repositories/UserRepository';
 import { ApiResponse } from '../entities/types';
-import { StudentOrganization, OrganizationMember } from '../../src/types';
+import { StudentOrganization, OrganizationMember, UserAccount } from '../../src/types';
 import { getAccountDisplayRole, isSameOrg } from '../../src/utils/organizationUtils';
+import { isCollegeOrg } from '../../src/data/initialData';
 import {
   AuthenticatedRequest,
   requireAdmin,
@@ -18,19 +19,111 @@ import { emitSystemNotificationWithEmail } from './NotificationController';
 
 export const organizationController = Router();
 
+function matchesOrgAffiliation(org: StudentOrganization, candidateOrgId?: string, candidateActualOrg?: string, candidateParentOrg?: string): boolean {
+  return (
+    isSameOrg(candidateOrgId, org.id) ||
+    isSameOrg(candidateOrgId, org.acronym) ||
+    isSameOrg(candidateActualOrg, org.id) ||
+    isSameOrg(candidateActualOrg, org.acronym) ||
+    isSameOrg(candidateParentOrg, org.id) ||
+    isSameOrg(candidateParentOrg, org.acronym)
+  );
+}
+
+function getAllUserOrgEntries(u: UserAccount): Array<{
+  orgId?: string;
+  actualOrg?: string;
+  parentOrg?: string;
+  collegeId?: string;
+  role: string;
+  displayRole: string;
+  selectedRole?: string;
+}> {
+  const entries: Array<{
+    orgId?: string;
+    actualOrg?: string;
+    parentOrg?: string;
+    collegeId?: string;
+    role: string;
+    displayRole: string;
+    selectedRole?: string;
+  }> = [
+    {
+      orgId: u.orgId,
+      actualOrg: u.actualOrg,
+      parentOrg: u.parentOrg,
+      collegeId: u.collegeId,
+      role: String(u.role || ''),
+      displayRole: getAccountDisplayRole(u),
+      selectedRole: u.selectedRole
+    }
+  ];
+
+  if (Array.isArray(u.additionalOrganizations)) {
+    for (const add of u.additionalOrganizations) {
+      if (!add) continue;
+      entries.push({
+        orgId: add.orgId,
+        actualOrg: add.actualOrg,
+        parentOrg: add.parentOrg,
+        collegeId: add.collegeId,
+        role: String(add.systemRole || 'ROLE_ORGANIZATION'),
+        displayRole: add.displayRole || add.customRole || add.selectedRole || 'Officer',
+        selectedRole: add.selectedRole
+      });
+    }
+  }
+  return entries;
+}
+
 function resolvePresidentFromUsers(org: StudentOrganization): string {
   const users = userRepository.findAll();
   const match = users.find((u) => {
     if (u.isActive === false) return false;
-    const belongsToOrg =
-      isSameOrg(u.orgId, org.id) ||
-      isSameOrg(u.orgId, org.acronym) ||
-      isSameOrg(u.actualOrg, org.id) ||
-      isSameOrg(u.actualOrg, org.acronym);
-    if (!belongsToOrg) return false;
+    return getAllUserOrgEntries(u).some((entry) => {
+      if (!matchesOrgAffiliation(org, entry.orgId, entry.actualOrg, entry.parentOrg)) return false;
+      const roleText = `${entry.displayRole} ${entry.selectedRole || ''} ${entry.role}`.toLowerCase();
+      return roleText.includes('president') && !roleText.includes('vice');
+    });
+  });
 
-    const roleText = `${u.displayRole || ''} ${u.selectedRole || ''} ${u.role || ''}`.toLowerCase();
-    return roleText.includes('president') && !roleText.includes('vice');
+  return match?.name?.trim() || '';
+}
+
+function resolveAdviserFromUsers(org: StudentOrganization): string {
+  const users = userRepository.findAll();
+  const match = users.find((u) => {
+    if (u.isActive === false) return false;
+    return getAllUserOrgEntries(u).some((entry) => {
+      if (!matchesOrgAffiliation(org, entry.orgId, entry.actualOrg, entry.parentOrg)) return false;
+      const roleUpper = entry.role.toUpperCase();
+      const roleText = `${entry.displayRole} ${entry.selectedRole || ''} ${entry.role}`.toLowerCase();
+      return roleUpper === 'ROLE_ADVISER' || roleText.includes('adviser') || roleText.includes('advisor');
+    });
+  });
+
+  return match?.name?.trim() || '';
+}
+
+function resolveDeanFromUsers(org: StudentOrganization): string {
+  if (!isCollegeOrg(org.id) && !isCollegeOrg(org.acronym)) return '';
+  const users = userRepository.findAll();
+  const match = users.find((u) => {
+    if (u.isActive === false) return false;
+    return getAllUserOrgEntries(u).some((entry) => {
+      const roleUpper = entry.role.toUpperCase();
+      const roleText = `${entry.displayRole} ${entry.selectedRole || ''} ${entry.role}`.toLowerCase();
+      const isDean = roleUpper === 'ROLE_DEAN' || roleText.includes('dean');
+      if (!isDean) return false;
+      if (matchesOrgAffiliation(org, entry.orgId, entry.actualOrg, entry.parentOrg)) return true;
+      if (entry.collegeId && (isSameOrg(entry.collegeId, org.id) || isSameOrg(entry.collegeId, org.acronym))) {
+        return true;
+      }
+      // Fallback: displayRole like "CESS Dean" or "CBIT Dean"
+      const orgIdLower = (org.id || '').toLowerCase();
+      if (orgIdLower && roleText.includes(orgIdLower)) return true;
+      return false;
+    });
   });
 
   return match?.name?.trim() || '';
@@ -42,16 +135,16 @@ function mergeAccountMembersIntoOrg(org: StudentOrganization): StudentOrganizati
 
   for (const u of users) {
     if (u.isActive === false) continue;
-    const primaryRole = (u.role || '').toUpperCase();
-    if (['ROLE_ADMIN', 'ROLE_OSD', 'ROLE_OVCSAS', 'ROLE_DEAN', 'ROLE_ADVISER'].includes(primaryRole)) {
-      continue;
-    }
-    const belongsToOrg =
-      isSameOrg(u.orgId, org.id) ||
-      isSameOrg(u.orgId, org.acronym) ||
-      isSameOrg(u.actualOrg, org.id) ||
-      isSameOrg(u.actualOrg, org.acronym);
-    if (!belongsToOrg) continue;
+
+    const matchingEntry = getAllUserOrgEntries(u).find((entry) => {
+      const entryRoleUpper = entry.role.toUpperCase();
+      if (['ROLE_ADMIN', 'ROLE_OSD', 'ROLE_OVCSAS', 'ROLE_DEAN', 'ROLE_ADVISER'].includes(entryRoleUpper)) {
+        return false;
+      }
+      return matchesOrgAffiliation(org, entry.orgId, entry.actualOrg, entry.parentOrg);
+    });
+
+    if (!matchingEntry) continue;
 
     const fullName = (u.name || `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.email || '').trim();
     const emailLower = (u.email || '').trim().toLowerCase();
@@ -69,7 +162,7 @@ function mergeAccountMembersIntoOrg(org: StudentOrganization): StudentOrganizati
         lastName: u.lastName || fullName.split(' ').slice(1).join(' ') || '',
         fullName,
         email: u.email,
-        role: getAccountDisplayRole(u)
+        role: matchingEntry.displayRole
       });
     }
   }
@@ -77,6 +170,8 @@ function mergeAccountMembersIntoOrg(org: StudentOrganization): StudentOrganizati
   return {
     ...org,
     president: resolvePresidentFromUsers(org),
+    facultyAdviser: resolveAdviserFromUsers(org) || org.facultyAdviser,
+    collegeDean: resolveDeanFromUsers(org) || org.collegeDean,
     membersList: existing
   };
 }

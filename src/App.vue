@@ -744,6 +744,9 @@ onMounted(async () => {
     unsubOrgs = subscribeToOrganizations((data) => {
       if (Array.isArray(data)) {
         organizations.value = data;
+        try {
+          localStorage.setItem('msun_student_organizations', JSON.stringify(data));
+        } catch {}
       }
     });
 

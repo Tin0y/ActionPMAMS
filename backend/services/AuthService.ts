@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import type { Request, Response, NextFunction } from 'express';
-import { UserAccount, UserRole } from '../../src/types';
+import { AdditionalOrgAffiliation, UserAccount, UserRole } from '../../src/types';
 import { INITIAL_USER_ACCOUNTS } from '../../src/data/initialData';
 import { executeRawSql, queryRow, sqlEscape, sqlText } from '../database';
 import { validateStrongPasswordRequirements } from '../../src/utils/passwordValidation';
@@ -63,6 +63,7 @@ interface DbAuthUserRow {
   orgId: string | null;
   parentOrg: string | null;
   actualOrg: string | null;
+  additionalOrganizations?: AdditionalOrgAffiliation[] | null;
   displayRole: string | null;
   isActive: boolean;
   passwordHash: string | null;
@@ -270,6 +271,7 @@ function mapDbRowToPublicUser(row: DbAuthUserRow, activeRoleOverride?: string): 
     orgName: seedMatch?.orgName || row.actualOrg || row.parentOrg || resolvedOrgId,
     parentOrg: row.parentOrg || seedMatch?.parentOrg || '',
     actualOrg: row.actualOrg || seedMatch?.actualOrg || '',
+    additionalOrganizations: Array.isArray(row.additionalOrganizations) ? row.additionalOrganizations : [],
     subOrg: seedMatch?.subOrg,
     selectedRole: seedMatch?.selectedRole,
     displayRole: row.displayRole || seedMatch?.displayRole || effectiveRole,
@@ -467,6 +469,7 @@ export class AuthService {
         org_id_code AS "orgId",
         parent_org AS "parentOrg",
         actual_org AS "actualOrg",
+        COALESCE(additional_organizations, '[]'::jsonb) AS "additionalOrganizations",
         display_role AS "displayRole",
         COALESCE(is_active, true) AS "isActive",
         password_hash AS "passwordHash",
@@ -525,6 +528,7 @@ export class AuthService {
         org_id_code AS "orgId",
         parent_org AS "parentOrg",
         actual_org AS "actualOrg",
+        COALESCE(additional_organizations, '[]'::jsonb) AS "additionalOrganizations",
         display_role AS "displayRole",
         COALESCE(is_active, true) AS "isActive",
         password_hash AS "passwordHash",

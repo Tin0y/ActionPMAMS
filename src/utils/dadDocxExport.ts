@@ -19,7 +19,7 @@ import {
 import { Activity, ActivityDesignForm } from '../types';
 import { isCollegeOrg } from '../data/initialData';
 import { getMsunHeaderBytes, getMsunFooterBytes } from './msunHeaderFooter';
-import { resolveDadPreparedBySignatory, resolveDadOrgAcronym, getDadControlNo, resolveDadPoeLine } from './dadSignatories';
+import { resolveDadSignatoryRows, resolveDadOrgAcronym, getDadControlNo, resolveDadPoeLine } from './dadSignatories';
 
 /**
  * Standard table borders (thin black 0.5pt - 1pt)
@@ -345,8 +345,8 @@ export async function generateDadDocxBlob(
 
   const userSdgs = form.sdgsAchieved || [];
 
-  // Signatory Names
-  const { name: preparedByName, role: preparedByRole } = resolveDadPreparedBySignatory(activity, form);
+  // Signatory Rows (includes Prepared by, Adviser, College Dean for college orgs, OSD, OVCSAS, VCAF, Chancellor, M&E)
+  const signatoryRows = resolveDadSignatoryRows(activity, form);
 
   // -------------------------------------------------------------
   // BUILD WORD DOCUMENT HEADER & FOOTER (PICTURE 1 & PICTURE 2)
@@ -357,7 +357,7 @@ export async function generateDadDocxBlob(
   const headerChildren: (Paragraph | Table)[] = headerBytes.length > 0 ? [
     new Paragraph({
       alignment: AlignmentType.CENTER,
-      spacing: { before: 0, after: 100 },
+      spacing: { before: 0, after: 20 },
       children: [
         new ImageRun({
           data: headerBytes,
@@ -387,41 +387,13 @@ export async function generateDadDocxBlob(
   // -------------------------------------------------------------
   const bodyChildren: (Paragraph | Table)[] = [];
 
-  // Top subheader notice (right-aligned, triplicate statement from Screenshot 1)
+  // Document control code right-aligned, bold, snug under header yellow line (no Triplicate lines in download)
   bodyChildren.push(
     new Paragraph({
       alignment: AlignmentType.RIGHT,
-      spacing: { before: 40, after: 10 },
+      spacing: { before: 0, after: 80 },
       children: [
-        new TextRun({ text: controlNo, font: 'Arial', italics: true, size: 15, color: '475569' })
-      ]
-    }),
-    new Paragraph({
-      alignment: AlignmentType.RIGHT,
-      spacing: { before: 0, after: 0 },
-      children: [
-        new TextRun({ text: 'Produced in TRIPLICATE. One Copy for OME.', font: 'Arial', italics: true, size: 15, color: '475569' })
-      ]
-    }),
-    new Paragraph({
-      alignment: AlignmentType.RIGHT,
-      spacing: { before: 0, after: 0 },
-      children: [
-        new TextRun({ text: 'A copy for the office conducting the activity.', font: 'Arial', italics: true, size: 15, color: '475569' })
-      ]
-    }),
-    new Paragraph({
-      alignment: AlignmentType.RIGHT,
-      spacing: { before: 0, after: 0 },
-      children: [
-        new TextRun({ text: 'And a copy for admin document attachment.', font: 'Arial', italics: true, size: 15, color: '475569' })
-      ]
-    }),
-    new Paragraph({
-      alignment: AlignmentType.RIGHT,
-      spacing: { before: 0, after: 120 },
-      children: [
-        new TextRun({ text: 'Follow the order of signatories for the process flow.', font: 'Arial', italics: true, size: 15, color: '475569' })
+        new TextRun({ text: controlNo, font: 'Arial', bold: true, size: 17, color: '000000' })
       ]
     })
   );
@@ -1181,141 +1153,47 @@ export async function generateDadDocxBlob(
     })
   );
 
-  // 6-Block Signatories (Outside the Master Table as requested)
+  // Dynamic Approval Signatories (includes Adviser & College Dean for college orgs)
+  const buildSignatoryCell = (
+    block: { num: number; label: string; name: string; role: string } | undefined,
+    isFirstRow: boolean,
+    isLastRow: boolean
+  ) =>
+    new TableCell({
+      width: { size: 50, type: WidthType.PERCENTAGE },
+      children: block
+        ? [
+            new Paragraph({
+              spacing: { before: isFirstRow ? 0 : 100, after: 180 },
+              children: [new TextRun({ text: `(${block.num})    ${block.label}`, font: 'Arial', size: 18, color: '334155' })]
+            }),
+            new Paragraph({
+              alignment: AlignmentType.CENTER,
+              spacing: { before: 0, after: 20 },
+              children: [new TextRun({ text: block.name.toUpperCase(), font: 'Arial', bold: true, size: 19, underline: {} })]
+            }),
+            new Paragraph({
+              alignment: AlignmentType.CENTER,
+              spacing: { before: 0, after: isLastRow ? 0 : 160 },
+              children: [new TextRun({ text: block.role, font: 'Arial', size: 17, color: '334155' })]
+            })
+          ]
+        : [new Paragraph({ children: [] })]
+    });
+
   const signatoryTable = new Table({
     width: { size: 100, type: WidthType.PERCENTAGE },
     borders: NO_BORDERS,
-    rows: [
-      // Row 1: (1) Prepared by & (4) Funds Cleared by
-      new TableRow({
+    rows: signatoryRows.map((row, idx) => {
+      const isFirst = idx === 0;
+      const isLast = idx === signatoryRows.length - 1;
+      return new TableRow({
         children: [
-          new TableCell({
-            width: { size: 50, type: WidthType.PERCENTAGE },
-            children: [
-              new Paragraph({
-                spacing: { before: 0, after: 180 },
-                children: [new TextRun({ text: '(1)    Prepared by:', font: 'Arial', size: 18, color: '334155' })]
-              }),
-              new Paragraph({
-                alignment: AlignmentType.CENTER,
-                spacing: { before: 0, after: 20 },
-                children: [new TextRun({ text: preparedByName.toUpperCase(), font: 'Arial', bold: true, size: 19, underline: {} })]
-              }),
-              new Paragraph({
-                alignment: AlignmentType.CENTER,
-                spacing: { before: 0, after: 160 },
-                children: [new TextRun({ text: preparedByRole, font: 'Arial', size: 17, color: '334155' })]
-              })
-            ]
-          }),
-          new TableCell({
-            width: { size: 50, type: WidthType.PERCENTAGE },
-            children: [
-              new Paragraph({
-                spacing: { before: 0, after: 180 },
-                children: [new TextRun({ text: '(4)    Funds Cleared by:', font: 'Arial', size: 18, color: '334155' })]
-              }),
-              new Paragraph({
-                alignment: AlignmentType.CENTER,
-                spacing: { before: 0, after: 20 },
-                children: [new TextRun({ text: 'RHODA D. PERPETUA, CPA', font: 'Arial', bold: true, size: 19, underline: {} })]
-              }),
-              new Paragraph({
-                alignment: AlignmentType.CENTER,
-                spacing: { before: 0, after: 160 },
-                children: [new TextRun({ text: 'Vice Chancellor for Administration and Finance', font: 'Arial', size: 17, color: '334155' })]
-              })
-            ]
-          })
+          buildSignatoryCell(row.left, isFirst, isLast),
+          buildSignatoryCell(row.right, isFirst, isLast)
         ]
-      }),
-      // Row 2: (2) Reviewed by & (5) Approved by
-      new TableRow({
-        children: [
-          new TableCell({
-            width: { size: 50, type: WidthType.PERCENTAGE },
-            children: [
-              new Paragraph({
-                spacing: { before: 100, after: 180 },
-                children: [new TextRun({ text: '(2)    Reviewed by:', font: 'Arial', size: 18, color: '334155' })]
-              }),
-              new Paragraph({
-                alignment: AlignmentType.CENTER,
-                spacing: { before: 0, after: 20 },
-                children: [new TextRun({ text: 'SYLVIA C. LABIAL, RPM', font: 'Arial', bold: true, size: 19, underline: {} })]
-              }),
-              new Paragraph({
-                alignment: AlignmentType.CENTER,
-                spacing: { before: 0, after: 160 },
-                children: [new TextRun({ text: 'Director, OSD', font: 'Arial', size: 17, color: '334155' })]
-              })
-            ]
-          }),
-          new TableCell({
-            width: { size: 50, type: WidthType.PERCENTAGE },
-            children: [
-              new Paragraph({
-                spacing: { before: 100, after: 180 },
-                children: [new TextRun({ text: '(5)    Approved by:', font: 'Arial', size: 18, color: '334155' })]
-              }),
-              new Paragraph({
-                alignment: AlignmentType.CENTER,
-                spacing: { before: 0, after: 20 },
-                children: [new TextRun({ text: 'ELNOR C. ROA, PhD', font: 'Arial', bold: true, size: 19, underline: {} })]
-              }),
-              new Paragraph({
-                alignment: AlignmentType.CENTER,
-                spacing: { before: 0, after: 160 },
-                children: [new TextRun({ text: 'Chancellor', font: 'Arial', size: 17, color: '334155' })]
-              })
-            ]
-          })
-        ]
-      }),
-      // Row 3: (3) Endorsed by & (6) Recorded by
-      new TableRow({
-        children: [
-          new TableCell({
-            width: { size: 50, type: WidthType.PERCENTAGE },
-            children: [
-              new Paragraph({
-                spacing: { before: 100, after: 180 },
-                children: [new TextRun({ text: '(3)    Endorsed by:', font: 'Arial', size: 18, color: '334155' })]
-              }),
-              new Paragraph({
-                alignment: AlignmentType.CENTER,
-                spacing: { before: 0, after: 20 },
-                children: [new TextRun({ text: 'ARLEEN B. UY, MPA', font: 'Arial', bold: true, size: 19, underline: {} })]
-              }),
-              new Paragraph({
-                alignment: AlignmentType.CENTER,
-                spacing: { before: 0, after: 0 },
-                children: [new TextRun({ text: 'Vice Chancellor for Student Affairs and Services', font: 'Arial', size: 17, color: '334155' })]
-              })
-            ]
-          }),
-          new TableCell({
-            width: { size: 50, type: WidthType.PERCENTAGE },
-            children: [
-              new Paragraph({
-                spacing: { before: 100, after: 180 },
-                children: [new TextRun({ text: '(6)    Recorded by:', font: 'Arial', size: 18, color: '334155' })]
-              }),
-              new Paragraph({
-                alignment: AlignmentType.CENTER,
-                spacing: { before: 0, after: 20 },
-                children: [new TextRun({ text: 'RAFAEL J. VICENTE', font: 'Arial', bold: true, size: 19, underline: {} })]
-              }),
-              new Paragraph({
-                alignment: AlignmentType.CENTER,
-                spacing: { before: 0, after: 0 },
-                children: [new TextRun({ text: 'Monitoring and Evaluation Personnel', font: 'Arial', size: 17, color: '334155' })]
-              })
-            ]
-          })
-        ]
-      })
-    ]
+      });
+    })
   });
 
   // Assemble the Master DAD Form Table

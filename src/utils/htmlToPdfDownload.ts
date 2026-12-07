@@ -269,7 +269,7 @@ export async function downloadHtmlDocumentAsPdf(
       footerHeightMm = Math.min(20, contentWidthMm * (footerAsset.height / footerAsset.width));
     }
 
-    const bodyStartYMm = topMarginMm + (headerHeightMm > 0 ? headerHeightMm + 3 : 3);
+    const bodyStartYMm = topMarginMm + (headerHeightMm > 0 ? headerHeightMm + 0.5 : 2);
     const bodyEndYMm = pageHeightMm - bottomMarginMm - (footerHeightMm > 0 ? footerHeightMm + 3 : 3);
     const usableBodyHeightMm = Math.max(40, bodyEndYMm - bodyStartYMm);
 

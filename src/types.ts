@@ -277,6 +277,20 @@ export interface WorkflowHistoryRecord {
   timestamp: string;
 }
 
+export interface AdditionalOrgAffiliation {
+  parentOrg: string;
+  subOrg?: string;
+  actualOrg: string;
+  orgId: string;
+  orgName: string;
+  selectedRole: string;
+  customRole?: string;
+  displayRole: string;
+  systemRole: UserRole;
+  collegeId?: string;
+  organizationType?: OrganizationType;
+}
+
 export interface UserAccount {
   id: string;
   studentId?: string; // Fixed 7-digit unique institutional / student ID (e.g. '1021339')
@@ -301,6 +315,7 @@ export interface UserAccount {
   displayRole?: string;
   collegeId?: string;
   organizationType?: OrganizationType;
+  additionalOrganizations?: AdditionalOrgAffiliation[];
   mustChangePassword?: boolean;
   lastActive?: string;
   createdDate?: string;
@@ -377,6 +392,7 @@ export interface StudentOrganization {
   description: string;
   president: string;
   facultyAdviser: string;
+  collegeDean?: string;
   officeLocation: string;
   objectives?: string[];
   attachments?: OrganizationAttachment[];

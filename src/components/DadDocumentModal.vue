@@ -26,7 +26,7 @@ import {
   generateDadHtml,
   downloadDadAsDocx
 } from '../utils/dadExport';
-import { resolveDadPreparedBySignatory, resolveDadOrgAcronym, getDadControlNo, resolveDadPoeLine } from '../utils/dadSignatories';
+import { resolveDadPreparedBySignatory, resolveDadSignatoryRows, resolveDadOrgAcronym, getDadControlNo, resolveDadPoeLine } from '../utils/dadSignatories';
 import { MSUN_HEADER_IMG, MSUN_FOOTER_IMG } from '../utils/msunHeaderFooter';
 import { isCollegeOrg } from '../data/initialData';
 
@@ -370,6 +370,13 @@ const preparedByDetails = computed(() => {
 });
 const preparedByName = computed(() => preparedByDetails.value.name);
 const preparedByRole = computed(() => preparedByDetails.value.role);
+const signatoryRows = computed(() => {
+  if (!props.activity) return [];
+  return resolveDadSignatoryRows(props.activity, form.value);
+});
+const signatoryCount = computed(() =>
+  signatoryRows.value.reduce((total, row) => total + 1 + (row.right ? 1 : 0), 0)
+);
 
 const triggerSuccessNotice = (msg: string) => {
   successMessage.value = msg;
@@ -525,13 +532,13 @@ const handlePrint = () => {
         >
           
           <!-- 1. Institutional Header Banner (Picture 1) -->
-          <div class="mb-3">
+          <div class="mb-0.5">
             <img :src="MSUN_HEADER_IMG" alt="Mindanao State University at Naawan" class="w-full h-auto object-contain block" />
           </div>
 
-          <!-- Triplicate Subheader Notice (Top Right of Page 1) -->
+          <!-- Document Control Code & Triplicate Preview Notice (Top Right of Page 1) -->
           <div class="text-right text-[8px] sm:text-[8.5px] italic text-slate-600 leading-tight mb-2">
-            <div>{{ controlNo }}</div>
+            <div class="font-bold not-italic text-slate-900 text-[8.5px] sm:text-[9px] tracking-wide">{{ controlNo }}</div>
             <div>Produced in TRIPLICATE. One Copy for OME.</div>
             <div>A copy for the office conducting the activity.</div>
             <div>And a copy for admin document attachment.</div>
@@ -852,50 +859,22 @@ const handlePrint = () => {
             </tbody>
           </table>
 
-          <!-- 6-Block Approval Signatories (Outside of table as requested) -->
+          <!-- Dynamic Approval Signatories (Includes Organization Adviser & College Dean) -->
           <div class="mt-8 mb-4">
             <div class="grid grid-cols-2 gap-y-10 gap-x-12 text-[10px] sm:text-[10.5px]">
-              <!-- (1) Prepared by -->
-              <div>
-                <p class="text-slate-600 mb-8">(1) &nbsp;&nbsp; Prepared by:</p>
-                <p class="font-bold uppercase border-b border-black pb-0.5 text-center">{{ preparedByName }}</p>
-                <p class="text-slate-600 text-center mt-1 text-[9px]">{{ preparedByRole }}</p>
-              </div>
-
-              <!-- (4) Funds Cleared by -->
-              <div>
-                <p class="text-slate-600 mb-8">(4) &nbsp;&nbsp; Funds Cleared by:</p>
-                <p class="font-bold uppercase border-b border-black pb-0.5 text-center">RHODA D. PERPETUA, CPA</p>
-                <p class="text-slate-600 text-center mt-1 text-[9px]">Vice Chancellor for Administration and Finance</p>
-              </div>
-
-              <!-- (2) Reviewed by -->
-              <div>
-                <p class="text-slate-600 mb-8">(2) &nbsp;&nbsp; Reviewed by:</p>
-                <p class="font-bold uppercase border-b border-black pb-0.5 text-center">SYLVIA C. LABIAL, RPM</p>
-                <p class="text-slate-600 text-center mt-1 text-[9px]">Director, OSD</p>
-              </div>
-
-              <!-- (5) Approved by -->
-              <div>
-                <p class="text-slate-600 mb-8">(5) &nbsp;&nbsp; Approved by:</p>
-                <p class="font-bold uppercase border-b border-black pb-0.5 text-center">ELNOR C. ROA, PhD</p>
-                <p class="text-slate-600 text-center mt-1 text-[9px]">Chancellor</p>
-              </div>
-
-              <!-- (3) Endorsed by -->
-              <div>
-                <p class="text-slate-600 mb-8">(3) &nbsp;&nbsp; Endorsed by:</p>
-                <p class="font-bold uppercase border-b border-black pb-0.5 text-center">ARLEEN B. UY, MPA</p>
-                <p class="text-slate-600 text-center mt-1 text-[9px]">Vice Chancellor for Student Affairs and Services</p>
-              </div>
-
-              <!-- (6) Recorded by -->
-              <div>
-                <p class="text-slate-600 mb-8">(6) &nbsp;&nbsp; Recorded by:</p>
-                <p class="font-bold uppercase border-b border-black pb-0.5 text-center">RAFAEL J. VICENTE</p>
-                <p class="text-slate-600 text-center mt-1 text-[9px]">Monitoring and Evaluation Personnel</p>
-              </div>
+              <template v-for="(row, rowIdx) in signatoryRows" :key="`dad-sig-row-${rowIdx}`">
+                <div>
+                  <p class="text-slate-600 mb-8">({{ row.left.num }}) &nbsp;&nbsp; {{ row.left.label }}</p>
+                  <p class="font-bold uppercase border-b border-black pb-0.5 text-center">{{ row.left.name }}</p>
+                  <p class="text-slate-600 text-center mt-1 text-[9px]">{{ row.left.role }}</p>
+                </div>
+                <div v-if="row.right">
+                  <p class="text-slate-600 mb-8">({{ row.right.num }}) &nbsp;&nbsp; {{ row.right.label }}</p>
+                  <p class="font-bold uppercase border-b border-black pb-0.5 text-center">{{ row.right.name }}</p>
+                  <p class="text-slate-600 text-center mt-1 text-[9px]">{{ row.right.role }}</p>
+                </div>
+                <div v-else></div>
+              </template>
             </div>
           </div>
 
@@ -910,7 +889,7 @@ const handlePrint = () => {
       <!-- Modal Bottom Bar -->
       <div class="px-5 py-3 bg-white border-t border-slate-200 flex items-center justify-between shrink-0 gap-3 flex-wrap sm:flex-nowrap">
         <div class="text-[11px] text-slate-500">
-          Official format reproducing MSU at Naawan layout with seals, checkboxes, tables, and 6-signatory routing.
+          Official format reproducing MSU at Naawan layout with seals, checkboxes, tables, and {{ signatoryCount }}-signatory routing.
         </div>
 
         <div class="flex items-center gap-2">
