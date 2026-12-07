@@ -1,6 +1,7 @@
 import { ref, computed } from 'vue';
 import { SystemDropdownOption, SystemOptionCategory, Activity, StudentOrganization } from '../types';
 import { INITIAL_DROPDOWN_OPTIONS } from '../data/initialData';
+import { notifyOrganizationsUpdated } from './db';
 
 const LS_SYSTEM_OPTIONS = 'msun_system_dropdown_options';
 
@@ -151,6 +152,7 @@ export const OPTION_CATEGORIES: OptionCategoryConfig[] = [
   { key: 'person_assigned', name: 'Person Assigned', description: 'Default committees, roles, and lead officers', badgeColor: CONSISTENT_CATEGORY_BADGE },
   { key: 'fiscal_year', name: 'Fiscal Years', description: 'Operational fiscal year labels and targets', badgeColor: CONSISTENT_CATEGORY_BADGE },
   { key: 'org_category', name: 'Organization Categories', description: 'Student organization classifications', badgeColor: CONSISTENT_CATEGORY_BADGE },
+  { key: 'sub_organization', name: 'Sub-Organizations', description: 'Sub-organizations linked under a parent student organization', badgeColor: 'bg-indigo-50 text-indigo-800 border-indigo-200' },
   { key: 'timeframe', name: 'Timeframe Months', description: 'Months and semester timing choices', badgeColor: CONSISTENT_CATEGORY_BADGE },
   { key: 'timeframe_week', name: 'Timeframe Weeks', description: 'Weekly and period timing choices for Action Plan', badgeColor: CONSISTENT_CATEGORY_BADGE },
   { key: 'rating', name: 'Accomplishment Ratings', description: 'Performance rating scale for accomplishment forms', badgeColor: CONSISTENT_CATEGORY_BADGE },
@@ -351,11 +353,17 @@ export async function saveDropdownOption(opt: Partial<SystemDropdownOption>): Pr
     ? systemOptions.value.findIndex(o => o.id === opt.id)
     : -1;
 
-  // Duplicate check for new options in same category
+  // Duplicate check for new options in same category (scoped by parentOrgId for sub_organization)
   if (existingIdx === -1) {
-    const dup = systemOptions.value.find(
-      o => o.category === category && o.label.toLowerCase() === label.toLowerCase()
-    );
+    const incomingParent = String(opt.metadata?.parentOrgId || opt.metadata?.parentOrgAcronym || '').trim().toLowerCase();
+    const dup = systemOptions.value.find(o => {
+      if (o.category !== category || o.label.toLowerCase() !== label.toLowerCase()) return false;
+      if (category === 'sub_organization' && incomingParent) {
+        const existingParent = String(o.metadata?.parentOrgId || o.metadata?.parentOrgAcronym || '').trim().toLowerCase();
+        return existingParent === incomingParent;
+      }
+      return true;
+    });
     if (dup) {
       // If previously deactivated, reactivate it
       if (!dup.isActive) {
@@ -443,6 +451,9 @@ export async function saveDropdownOption(opt: Partial<SystemDropdownOption>): Pr
   }
 
   persistOptions();
+  if (savedOption.category === 'sub_organization') {
+    notifyOrganizationsUpdated();
+  }
   return savedOption;
 }
 
@@ -471,6 +482,9 @@ export async function toggleDropdownOptionActive(id: string): Promise<SystemDrop
   }
 
   persistOptions();
+  if (opt.category === 'sub_organization') {
+    notifyOrganizationsUpdated();
+  }
   return opt;
 }
 
@@ -513,6 +527,9 @@ export async function deleteDropdownOption(
   }
 
   persistOptions();
+  if (opt.category === 'sub_organization') {
+    notifyOrganizationsUpdated();
+  }
   return { success: true };
 }
 

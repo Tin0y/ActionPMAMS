@@ -1,7 +1,9 @@
 import { Router, Response } from 'express';
 import { optionRepository } from '../repositories/OptionRepository';
+import { organizationRepository } from '../repositories/OrganizationRepository';
 import { ApiResponse } from '../entities/types';
 import { SystemDropdownOption } from '../../src/types';
+import { isSameOrg } from '../../src/utils/organizationUtils';
 import {
   AuthenticatedRequest,
   requireAdmin,
@@ -11,6 +13,47 @@ import { rejectImpersonationAttempt } from '../services/AuthorizationService';
 import { recordAuditLog } from '../services/AuditService';
 
 export const optionController = Router();
+
+async function syncParentOrgSubOrgsFromOptions(parentIdentifier?: string): Promise<void> {
+  const cleanParent = (parentIdentifier || '').trim();
+  if (!cleanParent) return;
+  const targetOrg = organizationRepository
+    .findAll()
+    .find(o => isSameOrg(o.id, cleanParent) || isSameOrg(o.acronym, cleanParent));
+  if (!targetOrg) return;
+
+  const activeSubOptions = optionRepository
+    .getAll('sub_organization', true)
+    .filter(opt => {
+      const pId = String(opt.metadata?.parentOrgId || '').trim();
+      const pAcr = String(opt.metadata?.parentOrgAcronym || '').trim();
+      return (
+        (pId && (isSameOrg(pId, targetOrg.id) || isSameOrg(pId, targetOrg.acronym))) ||
+        (pAcr && (isSameOrg(pAcr, targetOrg.id) || isSameOrg(pAcr, targetOrg.acronym)))
+      );
+    });
+
+  const dedupedSubOrgs: string[] = [];
+  const seen = new Set<string>();
+  for (const opt of activeSubOptions) {
+    const val = (opt.value || opt.label || '').trim();
+    if (!val) continue;
+    const key = val.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      dedupedSubOrgs.push(val);
+    }
+  }
+
+  try {
+    await organizationRepository.save({
+      ...targetOrg,
+      subOrgs: dedupedSubOrgs
+    });
+  } catch (err: any) {
+    console.warn('[OptionController] Failed to sync subOrgs back to organization:', err?.message);
+  }
+}
 
 // Require authenticated session for all option endpoints
 optionController.use(requireAuth);
@@ -95,6 +138,10 @@ optionController.post('/', requireAdmin, async (req: AuthenticatedRequest, res: 
       ipAddress: req.ip
     });
 
+    if (created.category === 'sub_organization') {
+      await syncParentOrgSubOrgsFromOptions(created.metadata?.parentOrgId || created.metadata?.parentOrgAcronym);
+    }
+
     const response: ApiResponse<SystemDropdownOption> = {
       timestamp: new Date().toISOString(),
       status: 201,
@@ -119,6 +166,7 @@ optionController.put('/:id', requireAdmin, async (req: AuthenticatedRequest, res
   if (rejectImpersonationAttempt(req, res)) return;
 
   try {
+    const previousOption = optionRepository.getById(req.params.id);
     const updated = await optionRepository.update(req.params.id, req.body);
     if (!updated) {
       return res.status(404).json({
@@ -128,6 +176,13 @@ optionController.put('/:id', requireAdmin, async (req: AuthenticatedRequest, res
         message: `Option "${req.params.id}" not found`,
         data: null
       });
+    }
+
+    if (updated.category === 'sub_organization' || previousOption?.category === 'sub_organization') {
+      const prevParent = previousOption?.metadata?.parentOrgId || previousOption?.metadata?.parentOrgAcronym;
+      const nextParent = updated.metadata?.parentOrgId || updated.metadata?.parentOrgAcronym;
+      if (prevParent) await syncParentOrgSubOrgsFromOptions(prevParent);
+      if (nextParent && nextParent !== prevParent) await syncParentOrgSubOrgsFromOptions(nextParent);
     }
 
     recordAuditLog({
@@ -163,6 +218,7 @@ optionController.delete('/:id', requireAdmin, async (req: AuthenticatedRequest, 
   if (rejectImpersonationAttempt(req, res)) return;
 
   try {
+    const existingOpt = optionRepository.getById(req.params.id);
     const success = await optionRepository.delete(req.params.id);
     if (!success) {
       return res.status(404).json({
@@ -172,6 +228,10 @@ optionController.delete('/:id', requireAdmin, async (req: AuthenticatedRequest, 
         message: `Option "${req.params.id}" not found`,
         data: null
       });
+    }
+
+    if (existingOpt?.category === 'sub_organization') {
+      await syncParentOrgSubOrgsFromOptions(existingOpt.metadata?.parentOrgId || existingOpt.metadata?.parentOrgAcronym);
     }
 
     recordAuditLog({

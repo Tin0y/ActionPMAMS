@@ -9,6 +9,7 @@ export type SystemOptionCategory =
   | 'college'
   | 'office'
   | 'org_category'
+  | 'sub_organization'
   | 'venue'
   | 'department'
   | 'activity_type'
@@ -375,6 +376,7 @@ export interface OrganizationMember {
   contactNumber?: string;
   email?: string;
   role: string;
+  subOrg?: string;
 }
 
 export interface StudentOrganization {
@@ -394,6 +396,7 @@ export interface StudentOrganization {
   facultyAdviser: string;
   collegeDean?: string;
   officeLocation: string;
+  subOrgs?: string[];
   objectives?: string[];
   attachments?: OrganizationAttachment[];
   membersList?: OrganizationMember[];

@@ -1,4 +1,4 @@
-import { UserRole, UserAccount, StudentOrganization, Activity, formatUserRole } from '../types';
+import { UserRole, UserAccount, StudentOrganization, SystemDropdownOption, Activity, formatUserRole } from '../types';
 
 export interface SubOrgOption {
   value: string;
@@ -101,13 +101,6 @@ export const ORGANIZATION_OPTIONS: OrgOptionConfig[] = [
     category: 'student_org',
     orgId: 'CBIT',
     orgName: 'College of Business and Information Technology Student Executive Council',
-    subOrgs: [
-      { value: 'CBIT SEC', label: 'CBIT SEC (Executive Council / Parent Organization)' },
-      { value: 'BITS', label: 'BITS' },
-      { value: 'SYAHR', label: 'SYAHR' },
-      { value: 'JPMAP', label: 'JPMAP' },
-      { value: 'JMA', label: 'JMA' }
-    ],
     roles: ['President', 'Governor', 'Vice-Governor', 'Secretary', 'Mayor', 'Vice-Mayor', 'Adviser', 'Others'],
     defaultSystemRole: 'ROLE_ORGANIZATION',
     organizationType: 'COLLEGE'
@@ -148,12 +141,80 @@ function inferDbOrganizationType(org: StudentOrganization, resolvedOrgId: string
   return 'CENTRAL';
 }
 
-export function buildOrganizationOptions(dbOrganizations?: StudentOrganization[]): OrgOptionConfig[] {
+function resolveSubOrgOptionsForParent(
+  parentOrgId: string,
+  parentAcronym: string,
+  orgDbSubOrgs?: string[],
+  systemOptionsList?: SystemDropdownOption[]
+): SubOrgOption[] | undefined {
+  const names: string[] = [];
+  const seen = new Set<string>();
+  const addName = (raw?: string | null) => {
+    const clean = (raw || '').trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (key === parentAcronym.trim().toLowerCase() || key === parentOrgId.trim().toLowerCase()) return;
+    if (!seen.has(key)) {
+      seen.add(key);
+      names.push(clean);
+    }
+  };
+
+  if (Array.isArray(systemOptionsList)) {
+    const scopedOptions = systemOptionsList
+      .filter((opt) => {
+        if (!opt || opt.category !== 'sub_organization') return false;
+        const pId = String(opt.metadata?.parentOrgId || '').trim();
+        const pAcr = String(opt.metadata?.parentOrgAcronym || '').trim();
+        return (
+          (pId && (isSameOrg(pId, parentOrgId) || isSameOrg(pId, parentAcronym))) ||
+          (pAcr && (isSameOrg(pAcr, parentOrgId) || isSameOrg(pAcr, parentAcronym)))
+        );
+      })
+      .sort((a, b) => (a.order - b.order) || a.label.localeCompare(b.label));
+
+    if (scopedOptions.length > 0) {
+      for (const opt of scopedOptions) {
+        if (opt.isActive !== false) {
+          addName(opt.value || opt.label);
+        }
+      }
+      if (names.length === 0) return undefined;
+      return [
+        { value: parentAcronym, label: `${parentAcronym} (Parent Organization)` },
+        ...names.map(n => ({ value: n, label: n }))
+      ];
+    }
+  }
+
+  if (Array.isArray(orgDbSubOrgs) && orgDbSubOrgs.length > 0) {
+    for (const s of orgDbSubOrgs) {
+      addName(s);
+    }
+  }
+
+  if (names.length === 0) return undefined;
+  return [
+    { value: parentAcronym, label: `${parentAcronym} (Parent Organization)` },
+    ...names.map(n => ({ value: n, label: n }))
+  ];
+}
+
+export function buildOrganizationOptions(
+  dbOrganizations?: StudentOrganization[],
+  systemOptionsList?: SystemDropdownOption[]
+): OrgOptionConfig[] {
   const offices = ORGANIZATION_OPTIONS.filter(o => o.category === 'office');
   const staticStudentOrgs = ORGANIZATION_OPTIONS.filter(o => o.category === 'student_org');
 
   if (!Array.isArray(dbOrganizations) || dbOrganizations.length === 0) {
-    return [...offices, ...staticStudentOrgs];
+    return [
+      ...offices,
+      ...staticStudentOrgs.map(s => ({
+        ...s,
+        subOrgs: resolveSubOrgOptionsForParent(s.orgId, s.value, undefined, systemOptionsList)
+      }))
+    ];
   }
 
   const dynamicStudentOrgs: OrgOptionConfig[] = [];
@@ -185,20 +246,35 @@ export function buildOrganizationOptions(dbOrganizations?: StudentOrganization[]
         : `${rawName}${inactiveSuffix}`;
 
     if (staticMatch) {
+      const resolvedSubOrgs = resolveSubOrgOptionsForParent(
+        staticMatch.orgId,
+        staticMatch.value,
+        org.subOrgs,
+        systemOptionsList
+      );
       dynamicStudentOrgs.push({
         ...staticMatch,
         orgName: rawName || staticMatch.orgName,
-        label: displayLabel
+        label: displayLabel,
+        subOrgs: resolvedSubOrgs
       });
     } else {
       const orgType = inferDbOrganizationType(org, canonical);
       const resolvedOrgId = canonical || rawId || rawAcronym.toUpperCase();
+      const orgValue = rawAcronym || rawId;
+      const resolvedSubOrgs = resolveSubOrgOptionsForParent(
+        resolvedOrgId,
+        orgValue,
+        org.subOrgs,
+        systemOptionsList
+      );
       dynamicStudentOrgs.push({
-        value: rawAcronym || rawId,
+        value: orgValue,
         label: displayLabel,
         category: 'student_org',
         orgId: resolvedOrgId,
         orgName: rawName,
+        subOrgs: resolvedSubOrgs,
         roles: orgType === 'COLLEGE' ? [...DEFAULT_COLLEGE_ORG_ROLES] : [...DEFAULT_CENTRAL_ORG_ROLES],
         defaultSystemRole: 'ROLE_ORGANIZATION',
         organizationType: orgType

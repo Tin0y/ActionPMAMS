@@ -122,7 +122,8 @@ const filteredOptions = computed(() => {
       const matchValue = (opt.value || '').toLowerCase().includes(q);
       const matchDesc = (opt.description || '').toLowerCase().includes(q);
       const matchCat = (opt.category || '').toLowerCase().includes(q);
-      if (!matchLabel && !matchValue && !matchDesc && !matchCat) {
+      const matchParent = `${opt.metadata?.parentOrgId || ''} ${opt.metadata?.parentOrgAcronym || ''}`.toLowerCase().includes(q);
+      if (!matchLabel && !matchValue && !matchDesc && !matchCat && !matchParent) {
         return false;
       }
     }
@@ -473,8 +474,15 @@ const onOptionSaved = (opt: SystemDropdownOption) => {
 
                 <!-- Option Label -->
                 <td class="py-3 px-4">
-                  <div class="flex items-center gap-2 min-w-0">
+                  <div class="flex items-center gap-2 min-w-0 flex-wrap">
                     <span class="font-extrabold text-slate-900 text-xs truncate" :title="opt.label">{{ opt.label }}</span>
+                    <span
+                      v-if="opt.category === 'sub_organization' && (opt.metadata?.parentOrgAcronym || opt.metadata?.parentOrgId)"
+                      class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 inline-flex items-center gap-1 shrink-0"
+                    >
+                      <Building2 class="w-3 h-3 text-indigo-600" />
+                      <span>Parent: {{ opt.metadata?.parentOrgAcronym || opt.metadata?.parentOrgId }}</span>
+                    </span>
                     <span 
                       v-if="opt.isSystemProtected" 
                       title="System protected option" 
@@ -605,6 +613,7 @@ const onOptionSaved = (opt: SystemDropdownOption) => {
       :is-open="isAddModalOpen"
       :category="activeCategoryFilter !== 'ALL' ? activeCategoryFilter : undefined"
       :edit-option="editingOption"
+      :organizations="props.organizations"
       @close="onModalClose"
       @saved="onOptionSaved"
     />

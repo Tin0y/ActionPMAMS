@@ -80,6 +80,9 @@ export class OrganizationRepository {
             president: row.president || existing.president || 'Student President',
             facultyAdviser: row.facultyAdviser || existing.facultyAdviser || 'Faculty Adviser',
             officeLocation: row.officeLocation || existing.officeLocation || 'Campus Office',
+            subOrgs: Array.isArray(row.subOrgs)
+              ? row.subOrgs.map((s: any) => String(s || '').trim()).filter(Boolean)
+              : (existing.subOrgs || []),
             objectives: row.objectives || existing.objectives || [],
             membersList,
             attachments

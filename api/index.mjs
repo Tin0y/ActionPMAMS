@@ -432,13 +432,6 @@ var init_organizationUtils = __esm({
         category: "student_org",
         orgId: "CBIT",
         orgName: "College of Business and Information Technology Student Executive Council",
-        subOrgs: [
-          { value: "CBIT SEC", label: "CBIT SEC (Executive Council / Parent Organization)" },
-          { value: "BITS", label: "BITS" },
-          { value: "SYAHR", label: "SYAHR" },
-          { value: "JPMAP", label: "JPMAP" },
-          { value: "JMA", label: "JMA" }
-        ],
         roles: ["President", "Governor", "Vice-Governor", "Secretary", "Mayor", "Vice-Mayor", "Adviser", "Others"],
         defaultSystemRole: "ROLE_ORGANIZATION",
         organizationType: "COLLEGE"
@@ -7727,6 +7720,7 @@ var OrganizationRepository = class {
             president: row.president || existing.president || "Student President",
             facultyAdviser: row.facultyAdviser || existing.facultyAdviser || "Faculty Adviser",
             officeLocation: row.officeLocation || existing.officeLocation || "Campus Office",
+            subOrgs: Array.isArray(row.subOrgs) ? row.subOrgs.map((s) => String(s || "").trim()).filter(Boolean) : existing.subOrgs || [],
             objectives: row.objectives || existing.objectives || [],
             membersList,
             attachments
@@ -8290,6 +8284,251 @@ actionPlanController.delete("/:id", requireAdmin, async (req, res) => {
 // backend/controllers/OrganizationController.ts
 import { Router as Router4 } from "express";
 init_UserRepository();
+
+// backend/repositories/OptionRepository.ts
+init_initialData();
+init_database();
+var OptionRepository = class {
+  constructor() {
+    this.options = /* @__PURE__ */ new Map();
+    this.isLoaded = false;
+    this.seedDefaults();
+    this.loadFromDatabase().catch((err) => {
+      console.warn("[OptionRepository] Failed initial DB load, using defaults:", err.message);
+    });
+  }
+  seedDefaults() {
+    for (const opt of INITIAL_DROPDOWN_OPTIONS) {
+      this.options.set(opt.id, { ...opt });
+    }
+  }
+  async loadFromDatabase() {
+    try {
+      const rows = await query(`
+        SELECT 
+          id,
+          category,
+          label,
+          value,
+          description,
+          display_order as "order",
+          is_active as "isActive",
+          is_system_protected as "isSystemProtected",
+          metadata,
+          created_at::text as "createdAt",
+          updated_at::text as "updatedAt"
+        FROM apmams.system_dropdown_options
+        ORDER BY category, display_order ASC, label ASC
+      `);
+      if (rows && rows.length > 0) {
+        this.options.clear();
+        for (const row of rows) {
+          if (row.id === "opt_off_3" || row.value === "OSA" || row.label === "OSA") {
+            continue;
+          }
+          this.options.set(row.id, {
+            id: row.id,
+            category: row.category,
+            label: row.label,
+            value: row.value,
+            description: row.description || "",
+            order: Number(row.order) || 0,
+            isActive: Boolean(row.isActive),
+            isSystemProtected: Boolean(row.isSystemProtected),
+            metadata: row.metadata || {},
+            createdAt: row.createdAt,
+            updatedAt: row.updatedAt
+          });
+        }
+        this.isLoaded = true;
+        console.log(`[OptionRepository] Loaded ${this.options.size} dropdown options from PostgreSQL.`);
+        const hasWeekCategory = rows.some((r) => r.category === "timeframe_week");
+        if (!hasWeekCategory) {
+          const weekSeeds = INITIAL_DROPDOWN_OPTIONS.filter((o) => o.category === "timeframe_week");
+          await this.persistSeedsToDb(weekSeeds);
+          for (const seed of weekSeeds) {
+            if (!this.options.has(seed.id)) {
+              this.options.set(seed.id, { ...seed });
+            }
+          }
+        }
+      } else {
+        await this.persistSeedsToDb();
+      }
+    } catch (err) {
+      console.warn("[OptionRepository] DB query failed, relying on defaults:", err.message);
+    }
+  }
+  async persistSeedsToDb(seeds = INITIAL_DROPDOWN_OPTIONS) {
+    for (const opt of seeds) {
+      try {
+        await executeRawSql(`
+          INSERT INTO apmams.system_dropdown_options (
+            id, category, label, value, description, display_order, is_active, is_system_protected, metadata
+          ) VALUES (
+            ${sqlEscape(opt.id)},
+            ${sqlEscape(opt.category)},
+            ${sqlEscape(opt.label)},
+            ${sqlEscape(opt.value)},
+            ${sqlEscape(opt.description || "")},
+            ${opt.order || 0},
+            ${opt.isActive !== false ? "TRUE" : "FALSE"},
+            ${opt.isSystemProtected ? "TRUE" : "FALSE"},
+            ${sqlEscape(opt.metadata || {})}
+          ) ON CONFLICT (id) DO NOTHING;
+        `);
+      } catch (e) {
+      }
+    }
+  }
+  getAll(category, activeOnly = false) {
+    let list = Array.from(this.options.values()).filter((o) => o.id !== "opt_off_3" && o.value !== "OSA" && o.label !== "OSA");
+    if (category && category !== "ALL") {
+      list = list.filter((o) => o.category === category);
+    }
+    if (activeOnly) {
+      list = list.filter((o) => o.isActive !== false);
+    }
+    return list.sort((a, b) => a.order - b.order || a.label.localeCompare(b.label));
+  }
+  getById(id) {
+    return this.options.get(id);
+  }
+  async create(option) {
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const clean = {
+      ...option,
+      id: option.id || `opt_${option.category}_${Date.now().toString(36)}`,
+      order: option.order ?? this.getAll(option.category).length + 1,
+      isActive: option.isActive !== false,
+      isSystemProtected: Boolean(option.isSystemProtected),
+      createdAt: now,
+      updatedAt: now
+    };
+    this.options.set(clean.id, clean);
+    try {
+      await executeRawSql(`
+        INSERT INTO apmams.system_dropdown_options (
+          id, category, label, value, description, display_order, is_active, is_system_protected, metadata, created_at, updated_at
+        ) VALUES (
+          ${sqlEscape(clean.id)},
+          ${sqlEscape(clean.category)},
+          ${sqlEscape(clean.label)},
+          ${sqlEscape(clean.value)},
+          ${sqlEscape(clean.description || "")},
+          ${clean.order},
+          ${clean.isActive ? "TRUE" : "FALSE"},
+          ${clean.isSystemProtected ? "TRUE" : "FALSE"},
+          ${sqlEscape(clean.metadata || {})},
+          ${sqlEscape(now)},
+          ${sqlEscape(now)}
+        ) ON CONFLICT (id) DO UPDATE SET
+          label = EXCLUDED.label,
+          value = EXCLUDED.value,
+          description = EXCLUDED.description,
+          display_order = EXCLUDED.display_order,
+          is_active = EXCLUDED.is_active,
+          metadata = EXCLUDED.metadata,
+          updated_at = EXCLUDED.updated_at;
+      `);
+    } catch (err) {
+      this.options.delete(clean.id);
+      console.error("[OptionRepository] DB insert error:", err.message);
+      throw err;
+    }
+    return clean;
+  }
+  async update(id, updates) {
+    let existing = this.options.get(id);
+    if (!existing) {
+      await this.loadFromDatabase();
+      existing = this.options.get(id);
+    }
+    if (!existing) return null;
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const updated = {
+      ...existing,
+      ...updates,
+      id: existing.id,
+      // prevent changing id
+      isSystemProtected: existing.isSystemProtected,
+      // preserve protection
+      updatedAt: now
+    };
+    this.options.set(id, updated);
+    try {
+      await executeRawSql(`
+        UPDATE apmams.system_dropdown_options SET
+          label = ${sqlEscape(updated.label)},
+          value = ${sqlEscape(updated.value)},
+          description = ${sqlEscape(updated.description || "")},
+          display_order = ${updated.order},
+          is_active = ${updated.isActive ? "TRUE" : "FALSE"},
+          metadata = ${sqlEscape(updated.metadata || {})},
+          updated_at = ${sqlEscape(now)}
+        WHERE id = ${sqlEscape(id)};
+      `);
+    } catch (err) {
+      this.options.set(id, existing);
+      console.error("[OptionRepository] DB update error:", err.message);
+      throw err;
+    }
+    return updated;
+  }
+  async delete(id) {
+    let existing = this.options.get(id);
+    if (!existing) {
+      await this.loadFromDatabase();
+      existing = this.options.get(id);
+    }
+    if (!existing) return false;
+    if (existing.isSystemProtected) {
+      throw new Error(`Cannot delete protected system option: ${existing.label}`);
+    }
+    this.options.delete(id);
+    try {
+      await executeRawSql(`DELETE FROM apmams.system_dropdown_options WHERE id = ${sqlEscape(id)};`);
+    } catch (err) {
+      this.options.set(id, existing);
+      console.error("[OptionRepository] DB delete error:", err.message);
+      throw err;
+    }
+    return true;
+  }
+  async reorder(category, orderedIds) {
+    const statements = [];
+    const snapshots = /* @__PURE__ */ new Map();
+    for (let i = 0; i < orderedIds.length; i++) {
+      const id = orderedIds[i];
+      const opt = this.options.get(id);
+      if (opt && opt.category === category) {
+        snapshots.set(id, { ...opt });
+        opt.order = i + 1;
+        opt.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+        statements.push(`
+          UPDATE apmams.system_dropdown_options 
+          SET display_order = ${opt.order}, updated_at = CURRENT_TIMESTAMP 
+          WHERE id = ${sqlEscape(id)};
+        `);
+      }
+    }
+    if (statements.length === 0) return;
+    try {
+      await executeRawSql(`BEGIN;
+${statements.join("\n")}
+COMMIT;`);
+    } catch (err) {
+      for (const [id, prev] of snapshots.entries()) {
+        this.options.set(id, prev);
+      }
+      console.error("[OptionRepository] DB reorder error:", err.message);
+      throw err;
+    }
+  }
+};
+var optionRepository = new OptionRepository();
+
+// backend/controllers/OrganizationController.ts
 init_organizationUtils();
 init_initialData();
 init_AuthService();
@@ -8371,9 +8610,76 @@ function resolveDeanFromUsers(org) {
   });
   return match?.name?.trim() || "";
 }
+function resolveSubOrgsForOrg(org) {
+  const allSubOrgOptions = optionRepository.getAll("sub_organization", false);
+  const orgScopedOptions = allSubOrgOptions.filter((opt) => {
+    const pId = String(opt.metadata?.parentOrgId || "").trim();
+    const pAcr = String(opt.metadata?.parentOrgAcronym || "").trim();
+    return pId && (isSameOrg(pId, org.id) || isSameOrg(pId, org.acronym)) || pAcr && (isSameOrg(pAcr, org.id) || isSameOrg(pAcr, org.acronym));
+  });
+  if (orgScopedOptions.length > 0) {
+    const activeVals = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (const opt of orgScopedOptions) {
+      if (opt.isActive === false) continue;
+      const val = (opt.value || opt.label || "").trim();
+      if (!val) continue;
+      const key = val.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        activeVals.push(val);
+      }
+    }
+    return activeVals;
+  }
+  return Array.isArray(org.subOrgs) ? Array.from(new Set(org.subOrgs.map((s) => String(s || "").trim()).filter(Boolean))) : [];
+}
+async function syncOrgSubOrgsToOptions(org) {
+  const desired = Array.isArray(org.subOrgs) ? Array.from(new Set(org.subOrgs.map((s) => String(s || "").trim()).filter(Boolean))) : [];
+  const desiredLower = new Set(desired.map((s) => s.toLowerCase()));
+  const existingOpts = optionRepository.getAll("sub_organization", false).filter((opt) => {
+    const pId = String(opt.metadata?.parentOrgId || "").trim();
+    const pAcr = String(opt.metadata?.parentOrgAcronym || "").trim();
+    return pId && (isSameOrg(pId, org.id) || isSameOrg(pId, org.acronym)) || pAcr && (isSameOrg(pAcr, org.id) || isSameOrg(pAcr, org.acronym));
+  });
+  for (const opt of existingOpts) {
+    const optValLower = (opt.value || opt.label || "").trim().toLowerCase();
+    if (!desiredLower.has(optValLower)) {
+      try {
+        await optionRepository.delete(opt.id);
+      } catch {
+        await optionRepository.update(opt.id, { isActive: false });
+      }
+    } else if (opt.isActive === false) {
+      await optionRepository.update(opt.id, { isActive: true });
+    }
+  }
+  const existingValsLower = new Set(existingOpts.map((o) => (o.value || o.label || "").trim().toLowerCase()));
+  let orderCounter = existingOpts.length + 1;
+  for (const subName of desired) {
+    if (!existingValsLower.has(subName.toLowerCase())) {
+      const slug = `${org.id}_${subName}`.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+      await optionRepository.create({
+        id: `opt_suborg_${slug}_${Date.now().toString(36)}`,
+        category: "sub_organization",
+        label: subName,
+        value: subName,
+        description: `Sub-organization under ${org.acronym || org.id}`,
+        order: orderCounter++,
+        isActive: true,
+        isSystemProtected: false,
+        metadata: {
+          parentOrgId: org.id,
+          parentOrgAcronym: org.acronym || org.id
+        }
+      });
+    }
+  }
+}
 function mergeAccountMembersIntoOrg(org) {
   const existing = Array.isArray(org.membersList) ? [...org.membersList] : [];
   const users = userRepository.findAll();
+  const resolvedSubOrgs = resolveSubOrgsForOrg(org);
   for (const u of users) {
     if (u.isActive === false) continue;
     const matchingEntry = getAllUserOrgEntries(u).find((entry) => {
@@ -8384,27 +8690,36 @@ function mergeAccountMembersIntoOrg(org) {
       return matchesOrgAffiliation(org, entry.orgId, entry.actualOrg, entry.parentOrg);
     });
     if (!matchingEntry) continue;
+    const actualCandidate = (matchingEntry.actualOrg || "").trim();
+    const isDistinctSubOrg = Boolean(actualCandidate) && !isSameOrg(actualCandidate, org.id) && !isSameOrg(actualCandidate, org.acronym);
+    const memberSubOrg = isDistinctSubOrg ? actualCandidate : void 0;
     const fullName = (u.name || `${u.firstName || ""} ${u.lastName || ""}`.trim() || u.email || "").trim();
     const emailLower = (u.email || "").trim().toLowerCase();
     const nameLower = fullName.toLowerCase();
-    const alreadyExists = existing.some((m) => {
+    const existingMember = existing.find((m) => {
       const mEmail = (m.email || "").trim().toLowerCase();
       const mName = (m.fullName || `${m.firstName || ""} ${m.lastName || ""}`.trim()).toLowerCase();
       return emailLower && mEmail === emailLower || nameLower && mName === nameLower || m.id === `acc-${u.id}`;
     });
-    if (!alreadyExists && fullName) {
+    if (existingMember) {
+      if (!existingMember.subOrg && memberSubOrg) {
+        existingMember.subOrg = memberSubOrg;
+      }
+    } else if (fullName) {
       existing.push({
         id: `acc-${u.id}`,
         firstName: u.firstName || fullName.split(" ")[0] || "",
         lastName: u.lastName || fullName.split(" ").slice(1).join(" ") || "",
         fullName,
         email: u.email,
-        role: matchingEntry.displayRole
+        role: matchingEntry.displayRole,
+        subOrg: memberSubOrg
       });
     }
   }
   return {
     ...org,
+    subOrgs: resolvedSubOrgs,
     president: resolvePresidentFromUsers(org),
     facultyAdviser: resolveAdviserFromUsers(org) || org.facultyAdviser,
     collegeDean: resolveDeanFromUsers(org) || org.collegeDean,
@@ -8565,6 +8880,7 @@ organizationController.post("/", requireAdmin, async (req, res) => {
   const orgId = existing ? existing.id : rawKey.toUpperCase();
   const membersList = Array.isArray(body.membersList) ? body.membersList : existing?.membersList || [];
   const attachments = Array.isArray(body.attachments) ? body.attachments : existing?.attachments || [];
+  const subOrgs = Array.isArray(body.subOrgs) ? Array.from(new Set(body.subOrgs.map((s) => String(s || "").trim()).filter(Boolean))) : existing?.subOrgs || [];
   const toSave = {
     ...existing || {},
     ...body,
@@ -8574,6 +8890,7 @@ organizationController.post("/", requireAdmin, async (req, res) => {
     status: body.status || existing?.status || "Active",
     registeredNumber: body.registeredNumber || existing?.registeredNumber || `MSUN-SO-${(/* @__PURE__ */ new Date()).getFullYear()}`,
     dateOfApplication: body.dateOfApplication || existing?.dateOfApplication || (/* @__PURE__ */ new Date()).toISOString().split("T")[0],
+    subOrgs,
     membersList,
     attachments,
     memberCount: membersList.length,
@@ -8581,6 +8898,9 @@ organizationController.post("/", requireAdmin, async (req, res) => {
   };
   try {
     const saved = await organizationRepository.save(toSave);
+    if (Array.isArray(body.subOrgs)) {
+      await syncOrgSubOrgsToOptions(saved);
+    }
     recordAuditLog({
       actor: req.authUser,
       action: existing ? "ORG_UPDATE" : "ORG_CREATE",
@@ -8634,10 +8954,12 @@ organizationController.put("/:id", requireAdmin, async (req, res) => {
   }
   const membersList = Array.isArray(req.body.membersList) ? req.body.membersList : existing.membersList || [];
   const attachments = Array.isArray(req.body.attachments) ? req.body.attachments : existing.attachments || [];
+  const subOrgs = Array.isArray(req.body.subOrgs) ? Array.from(new Set(req.body.subOrgs.map((s) => String(s || "").trim()).filter(Boolean))) : existing.subOrgs || [];
   const toSave = {
     ...existing,
     ...req.body,
     id: existing.id,
+    subOrgs,
     membersList,
     attachments,
     memberCount: membersList.length,
@@ -8645,6 +8967,9 @@ organizationController.put("/:id", requireAdmin, async (req, res) => {
   };
   try {
     const saved = await organizationRepository.save(toSave);
+    if (Array.isArray(req.body.subOrgs)) {
+      await syncOrgSubOrgsToOptions(saved);
+    }
     recordAuditLog({
       actor: req.authUser,
       action: "ORG_UPDATE",
@@ -10253,251 +10578,39 @@ templateController.delete("/:id", requireAdmin, async (req, res) => {
 
 // backend/controllers/OptionController.ts
 import { Router as Router9 } from "express";
-
-// backend/repositories/OptionRepository.ts
-init_initialData();
-init_database();
-var OptionRepository = class {
-  constructor() {
-    this.options = /* @__PURE__ */ new Map();
-    this.isLoaded = false;
-    this.seedDefaults();
-    this.loadFromDatabase().catch((err) => {
-      console.warn("[OptionRepository] Failed initial DB load, using defaults:", err.message);
-    });
-  }
-  seedDefaults() {
-    for (const opt of INITIAL_DROPDOWN_OPTIONS) {
-      this.options.set(opt.id, { ...opt });
-    }
-  }
-  async loadFromDatabase() {
-    try {
-      const rows = await query(`
-        SELECT 
-          id,
-          category,
-          label,
-          value,
-          description,
-          display_order as "order",
-          is_active as "isActive",
-          is_system_protected as "isSystemProtected",
-          metadata,
-          created_at::text as "createdAt",
-          updated_at::text as "updatedAt"
-        FROM apmams.system_dropdown_options
-        ORDER BY category, display_order ASC, label ASC
-      `);
-      if (rows && rows.length > 0) {
-        this.options.clear();
-        for (const row of rows) {
-          if (row.id === "opt_off_3" || row.value === "OSA" || row.label === "OSA") {
-            continue;
-          }
-          this.options.set(row.id, {
-            id: row.id,
-            category: row.category,
-            label: row.label,
-            value: row.value,
-            description: row.description || "",
-            order: Number(row.order) || 0,
-            isActive: Boolean(row.isActive),
-            isSystemProtected: Boolean(row.isSystemProtected),
-            metadata: row.metadata || {},
-            createdAt: row.createdAt,
-            updatedAt: row.updatedAt
-          });
-        }
-        this.isLoaded = true;
-        console.log(`[OptionRepository] Loaded ${this.options.size} dropdown options from PostgreSQL.`);
-        const hasWeekCategory = rows.some((r) => r.category === "timeframe_week");
-        if (!hasWeekCategory) {
-          const weekSeeds = INITIAL_DROPDOWN_OPTIONS.filter((o) => o.category === "timeframe_week");
-          await this.persistSeedsToDb(weekSeeds);
-          for (const seed of weekSeeds) {
-            if (!this.options.has(seed.id)) {
-              this.options.set(seed.id, { ...seed });
-            }
-          }
-        }
-      } else {
-        await this.persistSeedsToDb();
-      }
-    } catch (err) {
-      console.warn("[OptionRepository] DB query failed, relying on defaults:", err.message);
-    }
-  }
-  async persistSeedsToDb(seeds = INITIAL_DROPDOWN_OPTIONS) {
-    for (const opt of seeds) {
-      try {
-        await executeRawSql(`
-          INSERT INTO apmams.system_dropdown_options (
-            id, category, label, value, description, display_order, is_active, is_system_protected, metadata
-          ) VALUES (
-            ${sqlEscape(opt.id)},
-            ${sqlEscape(opt.category)},
-            ${sqlEscape(opt.label)},
-            ${sqlEscape(opt.value)},
-            ${sqlEscape(opt.description || "")},
-            ${opt.order || 0},
-            ${opt.isActive !== false ? "TRUE" : "FALSE"},
-            ${opt.isSystemProtected ? "TRUE" : "FALSE"},
-            ${sqlEscape(opt.metadata || {})}
-          ) ON CONFLICT (id) DO NOTHING;
-        `);
-      } catch (e) {
-      }
-    }
-  }
-  getAll(category, activeOnly = false) {
-    let list = Array.from(this.options.values()).filter((o) => o.id !== "opt_off_3" && o.value !== "OSA" && o.label !== "OSA");
-    if (category && category !== "ALL") {
-      list = list.filter((o) => o.category === category);
-    }
-    if (activeOnly) {
-      list = list.filter((o) => o.isActive !== false);
-    }
-    return list.sort((a, b) => a.order - b.order || a.label.localeCompare(b.label));
-  }
-  getById(id) {
-    return this.options.get(id);
-  }
-  async create(option) {
-    const now = (/* @__PURE__ */ new Date()).toISOString();
-    const clean = {
-      ...option,
-      id: option.id || `opt_${option.category}_${Date.now().toString(36)}`,
-      order: option.order ?? this.getAll(option.category).length + 1,
-      isActive: option.isActive !== false,
-      isSystemProtected: Boolean(option.isSystemProtected),
-      createdAt: now,
-      updatedAt: now
-    };
-    this.options.set(clean.id, clean);
-    try {
-      await executeRawSql(`
-        INSERT INTO apmams.system_dropdown_options (
-          id, category, label, value, description, display_order, is_active, is_system_protected, metadata, created_at, updated_at
-        ) VALUES (
-          ${sqlEscape(clean.id)},
-          ${sqlEscape(clean.category)},
-          ${sqlEscape(clean.label)},
-          ${sqlEscape(clean.value)},
-          ${sqlEscape(clean.description || "")},
-          ${clean.order},
-          ${clean.isActive ? "TRUE" : "FALSE"},
-          ${clean.isSystemProtected ? "TRUE" : "FALSE"},
-          ${sqlEscape(clean.metadata || {})},
-          ${sqlEscape(now)},
-          ${sqlEscape(now)}
-        ) ON CONFLICT (id) DO UPDATE SET
-          label = EXCLUDED.label,
-          value = EXCLUDED.value,
-          description = EXCLUDED.description,
-          display_order = EXCLUDED.display_order,
-          is_active = EXCLUDED.is_active,
-          updated_at = EXCLUDED.updated_at;
-      `);
-    } catch (err) {
-      this.options.delete(clean.id);
-      console.error("[OptionRepository] DB insert error:", err.message);
-      throw err;
-    }
-    return clean;
-  }
-  async update(id, updates) {
-    let existing = this.options.get(id);
-    if (!existing) {
-      await this.loadFromDatabase();
-      existing = this.options.get(id);
-    }
-    if (!existing) return null;
-    const now = (/* @__PURE__ */ new Date()).toISOString();
-    const updated = {
-      ...existing,
-      ...updates,
-      id: existing.id,
-      // prevent changing id
-      isSystemProtected: existing.isSystemProtected,
-      // preserve protection
-      updatedAt: now
-    };
-    this.options.set(id, updated);
-    try {
-      await executeRawSql(`
-        UPDATE apmams.system_dropdown_options SET
-          label = ${sqlEscape(updated.label)},
-          value = ${sqlEscape(updated.value)},
-          description = ${sqlEscape(updated.description || "")},
-          display_order = ${updated.order},
-          is_active = ${updated.isActive ? "TRUE" : "FALSE"},
-          updated_at = ${sqlEscape(now)}
-        WHERE id = ${sqlEscape(id)};
-      `);
-    } catch (err) {
-      this.options.set(id, existing);
-      console.error("[OptionRepository] DB update error:", err.message);
-      throw err;
-    }
-    return updated;
-  }
-  async delete(id) {
-    let existing = this.options.get(id);
-    if (!existing) {
-      await this.loadFromDatabase();
-      existing = this.options.get(id);
-    }
-    if (!existing) return false;
-    if (existing.isSystemProtected) {
-      throw new Error(`Cannot delete protected system option: ${existing.label}`);
-    }
-    this.options.delete(id);
-    try {
-      await executeRawSql(`DELETE FROM apmams.system_dropdown_options WHERE id = ${sqlEscape(id)};`);
-    } catch (err) {
-      this.options.set(id, existing);
-      console.error("[OptionRepository] DB delete error:", err.message);
-      throw err;
-    }
-    return true;
-  }
-  async reorder(category, orderedIds) {
-    const statements = [];
-    const snapshots = /* @__PURE__ */ new Map();
-    for (let i = 0; i < orderedIds.length; i++) {
-      const id = orderedIds[i];
-      const opt = this.options.get(id);
-      if (opt && opt.category === category) {
-        snapshots.set(id, { ...opt });
-        opt.order = i + 1;
-        opt.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
-        statements.push(`
-          UPDATE apmams.system_dropdown_options 
-          SET display_order = ${opt.order}, updated_at = CURRENT_TIMESTAMP 
-          WHERE id = ${sqlEscape(id)};
-        `);
-      }
-    }
-    if (statements.length === 0) return;
-    try {
-      await executeRawSql(`BEGIN;
-${statements.join("\n")}
-COMMIT;`);
-    } catch (err) {
-      for (const [id, prev] of snapshots.entries()) {
-        this.options.set(id, prev);
-      }
-      console.error("[OptionRepository] DB reorder error:", err.message);
-      throw err;
-    }
-  }
-};
-var optionRepository = new OptionRepository();
-
-// backend/controllers/OptionController.ts
+init_organizationUtils();
 init_AuthService();
 var optionController = Router9();
+async function syncParentOrgSubOrgsFromOptions(parentIdentifier) {
+  const cleanParent = (parentIdentifier || "").trim();
+  if (!cleanParent) return;
+  const targetOrg = organizationRepository.findAll().find((o) => isSameOrg(o.id, cleanParent) || isSameOrg(o.acronym, cleanParent));
+  if (!targetOrg) return;
+  const activeSubOptions = optionRepository.getAll("sub_organization", true).filter((opt) => {
+    const pId = String(opt.metadata?.parentOrgId || "").trim();
+    const pAcr = String(opt.metadata?.parentOrgAcronym || "").trim();
+    return pId && (isSameOrg(pId, targetOrg.id) || isSameOrg(pId, targetOrg.acronym)) || pAcr && (isSameOrg(pAcr, targetOrg.id) || isSameOrg(pAcr, targetOrg.acronym));
+  });
+  const dedupedSubOrgs = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const opt of activeSubOptions) {
+    const val = (opt.value || opt.label || "").trim();
+    if (!val) continue;
+    const key = val.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      dedupedSubOrgs.push(val);
+    }
+  }
+  try {
+    await organizationRepository.save({
+      ...targetOrg,
+      subOrgs: dedupedSubOrgs
+    });
+  } catch (err) {
+    console.warn("[OptionController] Failed to sync subOrgs back to organization:", err?.message);
+  }
+}
 optionController.use(requireAuth);
 optionController.get("/", (req, res) => {
   if (rejectImpersonationAttempt(req, res)) return;
@@ -10566,6 +10679,9 @@ optionController.post("/", requireAdmin, async (req, res) => {
       details: { category: created.category, label: created.label },
       ipAddress: req.ip
     });
+    if (created.category === "sub_organization") {
+      await syncParentOrgSubOrgsFromOptions(created.metadata?.parentOrgId || created.metadata?.parentOrgAcronym);
+    }
     const response = {
       timestamp: (/* @__PURE__ */ new Date()).toISOString(),
       status: 201,
@@ -10587,6 +10703,7 @@ optionController.post("/", requireAdmin, async (req, res) => {
 optionController.put("/:id", requireAdmin, async (req, res) => {
   if (rejectImpersonationAttempt(req, res)) return;
   try {
+    const previousOption = optionRepository.getById(req.params.id);
     const updated = await optionRepository.update(req.params.id, req.body);
     if (!updated) {
       return res.status(404).json({
@@ -10596,6 +10713,12 @@ optionController.put("/:id", requireAdmin, async (req, res) => {
         message: `Option "${req.params.id}" not found`,
         data: null
       });
+    }
+    if (updated.category === "sub_organization" || previousOption?.category === "sub_organization") {
+      const prevParent = previousOption?.metadata?.parentOrgId || previousOption?.metadata?.parentOrgAcronym;
+      const nextParent = updated.metadata?.parentOrgId || updated.metadata?.parentOrgAcronym;
+      if (prevParent) await syncParentOrgSubOrgsFromOptions(prevParent);
+      if (nextParent && nextParent !== prevParent) await syncParentOrgSubOrgsFromOptions(nextParent);
     }
     recordAuditLog({
       actor: req.authUser,
@@ -10626,6 +10749,7 @@ optionController.put("/:id", requireAdmin, async (req, res) => {
 optionController.delete("/:id", requireAdmin, async (req, res) => {
   if (rejectImpersonationAttempt(req, res)) return;
   try {
+    const existingOpt = optionRepository.getById(req.params.id);
     const success = await optionRepository.delete(req.params.id);
     if (!success) {
       return res.status(404).json({
@@ -10635,6 +10759,9 @@ optionController.delete("/:id", requireAdmin, async (req, res) => {
         message: `Option "${req.params.id}" not found`,
         data: null
       });
+    }
+    if (existingOpt?.category === "sub_organization") {
+      await syncParentOrgSubOrgsFromOptions(existingOpt.metadata?.parentOrgId || existingOpt.metadata?.parentOrgAcronym);
     }
     recordAuditLog({
       actor: req.authUser,

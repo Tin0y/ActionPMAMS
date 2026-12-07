@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { ref, watch, computed, nextTick } from 'vue';
-import { SystemDropdownOption, SystemOptionCategory } from '../types';
+import { SystemDropdownOption, SystemOptionCategory, StudentOrganization } from '../types';
 import { OPTION_CATEGORIES, saveDropdownOption } from '../services/optionsService';
-import { X, Plus, Check, AlertCircle } from 'lucide-vue-next';
+import { INITIAL_ORGANIZATIONS } from '../data/initialData';
+import { X, Plus, Check, AlertCircle, Building2 } from 'lucide-vue-next';
 import { runWithActionLoading } from '../services/actionLoading';
 
 const props = defineProps<{
@@ -10,6 +11,7 @@ const props = defineProps<{
   category?: SystemOptionCategory | string;
   categoryName?: string;
   editOption?: SystemDropdownOption | null;
+  organizations?: StudentOrganization[];
 }>();
 
 const emit = defineEmits<{
@@ -18,6 +20,7 @@ const emit = defineEmits<{
 }>();
 
 const selectedCategory = ref<string>('fund_source');
+const parentOrgId = ref<string>('');
 const label = ref<string>('');
 const value = ref<string>('');
 const description = ref<string>('');
@@ -28,6 +31,12 @@ const errorMessage = ref<string>('');
 const nameInputRef = ref<HTMLInputElement | null>(null);
 
 const isEditing = computed(() => !!props.editOption);
+const isSubOrgCategory = computed(() => selectedCategory.value === 'sub_organization');
+
+const availableParentOrgs = computed<StudentOrganization[]>(() => {
+  const source = props.organizations && props.organizations.length > 0 ? props.organizations : INITIAL_ORGANIZATIONS;
+  return source.filter(o => o && o.status !== 'Archived' && !['ADMIN', 'COLLEGE'].includes((o.id || '').toUpperCase()));
+});
 
 const resolvedCategoryName = computed(() => {
   if (props.categoryName) return props.categoryName;
@@ -42,6 +51,7 @@ watch(
       errorMessage.value = '';
       if (props.editOption) {
         selectedCategory.value = props.editOption.category;
+        parentOrgId.value = String(props.editOption.metadata?.parentOrgId || props.editOption.metadata?.parentOrgAcronym || '');
         label.value = props.editOption.label;
         value.value = props.editOption.value;
         description.value = props.editOption.description || '';
@@ -49,6 +59,7 @@ watch(
         isActive.value = props.editOption.isActive !== false;
       } else {
         selectedCategory.value = props.category || 'fund_source';
+        parentOrgId.value = '';
         label.value = '';
         value.value = '';
         description.value = '';
@@ -78,6 +89,22 @@ const handleSave = async () => {
     return;
   }
 
+  let metadata: Record<string, any> = { ...(props.editOption?.metadata || {}) };
+  if (isSubOrgCategory.value) {
+    if (!parentOrgId.value) {
+      errorMessage.value = 'Please select the Parent Student Organization for this sub-organization.';
+      return;
+    }
+    const matchedOrg = availableParentOrgs.value.find(
+      o => o.id === parentOrgId.value || o.acronym === parentOrgId.value
+    );
+    metadata = {
+      ...metadata,
+      parentOrgId: matchedOrg?.id || parentOrgId.value,
+      parentOrgAcronym: matchedOrg?.acronym || parentOrgId.value
+    };
+  }
+
   const resolvedValue = (!isEditing.value || !value.value.trim()) ? cleanLabel : value.value.trim();
 
   isSubmitting.value = true;
@@ -102,7 +129,8 @@ const handleSave = async () => {
           description: description.value.trim(),
           order: Number(order.value) || 1,
           isActive: isActive.value,
-          isSystemProtected: props.editOption?.isSystemProtected || false
+          isSystemProtected: props.editOption?.isSystemProtected || false,
+          metadata
         })
     );
 
@@ -165,6 +193,24 @@ const handleSave = async () => {
           >
             <option v-for="cat in OPTION_CATEGORIES" :key="cat.key" :value="cat.key">
               {{ cat.name }} ({{ cat.description }})
+            </option>
+          </select>
+        </div>
+
+        <!-- Parent Student Organization (only for Sub-Organizations) -->
+        <div v-if="isSubOrgCategory">
+          <label class="block font-bold text-slate-800 mb-1 flex items-center gap-1.5">
+            <Building2 class="w-3.5 h-3.5 text-indigo-600" />
+            <span>Parent Student Organization <span class="text-rose-500">*</span></span>
+          </label>
+          <select
+            v-model="parentOrgId"
+            required
+            class="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-slate-900 font-semibold focus:outline-none focus:ring-2 focus:ring-blue-600"
+          >
+            <option value="" disabled>Select Parent Organization</option>
+            <option v-for="org in availableParentOrgs" :key="org.id" :value="org.id">
+              {{ org.acronym }} – {{ org.name }}
             </option>
           </select>
         </div>

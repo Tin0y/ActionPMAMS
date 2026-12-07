@@ -19,7 +19,8 @@ import {
   UserCheck, 
   FileText,
   ShieldCheck,
-  Eye
+  Eye,
+  Layers
 } from 'lucide-vue-next';
 import { buildFileActionUrl, isImageAttachment } from '../services/fileService';
 import AttachmentPreviewModal from './AttachmentPreviewModal.vue';
@@ -42,9 +43,10 @@ const emit = defineEmits<{
 
 const activeTab = ref<'overview' | 'members' | 'attachments'>('overview');
 const searchMemberQuery = ref<string>('');
+const activeMemberSubOrgTab = ref<string>('ALL');
 
 // Organization-based access verification:
-// Own Organization -> Full access to Overview, Members, and Attachments
+// Own Organization (primary or additional) -> Full access to Overview, Members, and Attachments
 // Other Organization -> Overview only (Members and Attachments completely hidden)
 const canAccessProtected = computed<boolean>(() => {
   if (!props.organization) return false;
@@ -56,24 +58,36 @@ const canAccessProtected = computed<boolean>(() => {
   }
   if (role === 'ROLE_DEAN') {
     const college = user.collegeId || user.orgId || '';
-    return Boolean(college) && isSameOrg(college, props.organization.id);
+    if (Boolean(college) && isSameOrg(college, props.organization.id)) return true;
   }
-  if (!user.orgId || user.orgId === 'ALL' || user.orgId === 'ADMIN' || user.orgId === 'COLLEGE') {
-    return false;
+  if (user.orgId && !['ALL', 'ADMIN', 'COLLEGE'].includes(user.orgId.toUpperCase())) {
+    if (isSameOrg(user.orgId, props.organization.id)) return true;
   }
-  return isSameOrg(user.orgId, props.organization.id);
+  if (Array.isArray(user.additionalOrganizations)) {
+    return user.additionalOrganizations.some(
+      a => isSameOrg(a.orgId, props.organization!.id) || isSameOrg(a.actualOrg, props.organization!.id)
+    );
+  }
+  return false;
 });
 
-// Guard activeTab: enforce overview-only for users outside the organization
+// Guard activeTab & reset sub-org filter when switching organization
 watch(
   [() => props.organization, canAccessProtected],
   () => {
+    activeMemberSubOrgTab.value = 'ALL';
     if (!canAccessProtected.value) {
       activeTab.value = 'overview';
     }
   },
   { immediate: true }
 );
+
+const orgSubOrgs = computed<string[]>(() => {
+  const list = props.organization?.subOrgs;
+  if (!Array.isArray(list)) return [];
+  return Array.from(new Set(list.map(s => String(s || '').trim()).filter(Boolean)));
+});
 
 // Organization members list from actual organization record
 const defaultMembers = computed<OrganizationMember[]>(() => {
@@ -84,16 +98,35 @@ const defaultMembers = computed<OrganizationMember[]>(() => {
     : [];
 });
 
-// Filtered members by search query
+const getMemberSubOrgKey = (m: OrganizationMember): string => {
+  const raw = (m.subOrg || '').trim();
+  if (!raw) return 'PARENT';
+  if (props.organization && (isSameOrg(raw, props.organization.id) || isSameOrg(raw, props.organization.acronym))) {
+    return 'PARENT';
+  }
+  return raw;
+};
+
+const getMemberCountForSubOrgTab = (tabKey: string): number => {
+  if (tabKey === 'ALL') return defaultMembers.value.length;
+  return defaultMembers.value.filter(m => getMemberSubOrgKey(m).toLowerCase() === tabKey.toLowerCase()).length;
+};
+
+// Filtered members by sub-organization tab and search query
 const filteredMembers = computed(() => {
-  const list = defaultMembers.value;
+  let list = defaultMembers.value;
+  if (activeMemberSubOrgTab.value !== 'ALL') {
+    const targetTab = activeMemberSubOrgTab.value.toLowerCase();
+    list = list.filter(m => getMemberSubOrgKey(m).toLowerCase() === targetTab);
+  }
   const q = (searchMemberQuery.value || '').trim().toLowerCase();
   if (!q) return list;
   return list.filter(m => 
-    (m.fullName || m.name || '').toLowerCase().includes(q) || 
+    (m.fullName || (m as any).name || '').toLowerCase().includes(q) || 
     (m.email || '').toLowerCase().includes(q) ||
     (m.contactNumber || '').includes(q) ||
-    (m.role || m.position || '').toLowerCase().includes(q)
+    (m.role || (m as any).position || '').toLowerCase().includes(q) ||
+    (m.subOrg || '').toLowerCase().includes(q)
   );
 });
 
@@ -365,6 +398,24 @@ const handleDownloadFile = (attachment: OrganizationAttachment) => {
                     {{ organization.nature }}
                   </span>
                 </div>
+
+                <!-- 5. Registered Sub-Organizations (only shown when registered) -->
+                <div v-if="orgSubOrgs.length > 0" class="md:col-span-2 space-y-1.5 pt-1">
+                  <span class="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
+                    <Layers class="w-3.5 h-3.5 text-indigo-600" />
+                    <span>Registered Sub-Organizations ({{ orgSubOrgs.length }})</span>
+                  </span>
+                  <div class="flex flex-wrap gap-1.5 bg-white p-2.5 rounded-xl border border-slate-200/80">
+                    <span
+                      v-for="sub in orgSubOrgs"
+                      :key="sub"
+                      class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200"
+                    >
+                      <Layers class="w-3 h-3 text-indigo-500" />
+                      <span>{{ sub }}</span>
+                    </span>
+                  </div>
+                </div>
               </div>
 
             </div>
@@ -425,20 +476,72 @@ const handleDownloadFile = (attachment: OrganizationAttachment) => {
               </div>
             </div>
 
+            <!-- Sub-Organization Tab Filter Bar (shown when organization has sub-organizations) -->
+            <div v-if="orgSubOrgs.length > 0" class="flex items-center gap-1.5 flex-wrap bg-slate-50/90 p-1.5 rounded-xl border border-slate-200/90">
+              <button
+                type="button"
+                @click="activeMemberSubOrgTab = 'ALL'"
+                class="px-3 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1.5"
+                :class="activeMemberSubOrgTab === 'ALL'
+                  ? 'bg-blue-900 text-white shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-white'"
+              >
+                <span>All</span>
+                <span
+                  class="px-1.5 py-0.2 rounded-full text-[10px]"
+                  :class="activeMemberSubOrgTab === 'ALL' ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'"
+                >{{ getMemberCountForSubOrgTab('ALL') }}</span>
+              </button>
+
+              <button
+                type="button"
+                @click="activeMemberSubOrgTab = 'PARENT'"
+                class="px-3 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1.5"
+                :class="activeMemberSubOrgTab === 'PARENT'
+                  ? 'bg-blue-900 text-white shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-white'"
+              >
+                <span>{{ organization.acronym }}</span>
+                <span
+                  class="px-1.5 py-0.2 rounded-full text-[10px]"
+                  :class="activeMemberSubOrgTab === 'PARENT' ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'"
+                >{{ getMemberCountForSubOrgTab('PARENT') }}</span>
+              </button>
+
+              <button
+                v-for="sub in orgSubOrgs"
+                :key="`profile-subtab-${sub}`"
+                type="button"
+                @click="activeMemberSubOrgTab = sub"
+                class="px-3 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1.5"
+                :class="activeMemberSubOrgTab === sub
+                  ? 'bg-indigo-700 text-white shadow-2xs'
+                  : 'text-slate-600 hover:text-indigo-800 hover:bg-white'"
+              >
+                <Layers class="w-3 h-3 opacity-80" />
+                <span>{{ sub }}</span>
+                <span
+                  class="px-1.5 py-0.2 rounded-full text-[10px]"
+                  :class="activeMemberSubOrgTab === sub ? 'bg-white/20 text-white' : 'bg-indigo-100 text-indigo-800'"
+                >{{ getMemberCountForSubOrgTab(sub) }}</span>
+              </button>
+            </div>
+
             <!-- Members Table -->
             <div class="overflow-x-auto border border-slate-200 rounded-2xl bg-white shadow-2xs">
               <table class="w-full text-left text-xs">
                 <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold uppercase tracking-wider text-[10px]">
                   <tr>
                     <th class="p-3">Full Name</th>
+                    <th v-if="orgSubOrgs.length > 0" class="p-3">Organization</th>
                     <th class="p-3">Contact Number</th>
                     <th class="p-3">Email Address</th>
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100">
                   <tr v-if="filteredMembers.length === 0">
-                    <td colspan="3" class="p-6 text-center text-slate-400 text-xs">
-                      No organization members recorded yet.
+                    <td :colspan="orgSubOrgs.length > 0 ? 4 : 3" class="p-6 text-center text-slate-400 text-xs">
+                      No members found for this selection.
                     </td>
                   </tr>
                   <tr 
@@ -446,21 +549,36 @@ const handleDownloadFile = (attachment: OrganizationAttachment) => {
                     :key="member.id"
                     class="hover:bg-slate-50/70 transition-colors"
                   >
-                    <!-- Full Name -->
+                    <!-- Full Name & Role -->
                     <td class="p-3">
                       <div class="flex items-center gap-2.5">
                         <div class="w-7 h-7 rounded-full bg-blue-100 text-blue-900 flex items-center justify-center font-bold text-xs shrink-0">
                           {{ member.fullName.charAt(0) }}
                         </div>
-                        <span class="font-bold text-slate-900 text-xs">{{ member.fullName }}</span>
+                        <div class="min-w-0">
+                          <span class="font-bold text-slate-900 text-xs block">{{ member.fullName }}</span>
+                          <span v-if="member.role" class="text-[10px] text-slate-500 font-medium block">{{ member.role }}</span>
+                        </div>
                       </div>
+                    </td>
+
+                    <!-- Sub-Organization Badge (when org has sub-orgs) -->
+                    <td v-if="orgSubOrgs.length > 0" class="p-3">
+                      <span
+                        class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border"
+                        :class="getMemberSubOrgKey(member) === 'PARENT'
+                          ? 'bg-blue-50 text-blue-800 border-blue-200'
+                          : 'bg-indigo-50 text-indigo-800 border-indigo-200'"
+                      >
+                        {{ getMemberSubOrgKey(member) === 'PARENT' ? organization.acronym : member.subOrg }}
+                      </span>
                     </td>
 
                     <!-- Contact Number -->
                     <td class="p-3 text-slate-700 text-xs">
                       <div class="flex items-center gap-1.5">
                         <Phone class="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                        <span>{{ member.contactNumber }}</span>
+                        <span>{{ member.contactNumber || '—' }}</span>
                       </div>
                     </td>
 

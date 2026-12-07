@@ -32,14 +32,15 @@ import {
   Loader2,
   ExternalLink,
   Upload,
-  Image as ImageIcon
+  Image as ImageIcon,
+  Layers
 } from 'lucide-vue-next';
 import { ORGANIZATIONS, INITIAL_ORGANIZATIONS, ORG_COLORS, getOrgTheme, INITIAL_USER_ACCOUNTS } from '../data/initialData';
 import OrgBadge from './OrgBadge.vue';
 import OrganizationProfileModal from './OrganizationProfileModal.vue';
 import AttachmentPreviewModal from './AttachmentPreviewModal.vue';
 import { runWithActionLoading } from '../services/actionLoading';
-import { getOptionLabelsByCategory } from '../services/optionsService';
+import { getOptionLabelsByCategory, syncOptionsWithBackend } from '../services/optionsService';
 import QuickAddOptionButton from './QuickAddOptionButton.vue';
 import { saveOrganizationToDb, subscribeToOrganizations, notifyOrganizationsUpdated, type Unsubscribe } from '../services/db';
 import { uploadStoredFile, deleteStoredFile, isImageAttachment } from '../services/fileService';
@@ -92,10 +93,13 @@ const canUserAccessOrg = (orgId: string): boolean => {
     const college = user.collegeId || user.orgId || '';
     return Boolean(college) && isSameOrg(college, orgId);
   }
-  if (!user.orgId || user.orgId === 'ALL' || user.orgId === 'ADMIN' || user.orgId === 'COLLEGE') {
-    return false;
+  if (user.orgId && !['ALL', 'ADMIN', 'COLLEGE'].includes(user.orgId.toUpperCase())) {
+    if (isSameOrg(user.orgId, orgId)) return true;
   }
-  return isSameOrg(user.orgId, orgId);
+  if (Array.isArray(user.additionalOrganizations)) {
+    return user.additionalOrganizations.some(a => isSameOrg(a.orgId, orgId) || isSameOrg(a.actualOrg, orgId));
+  }
+  return false;
 };
 
 // Standard Nature of Organization categories
@@ -302,6 +306,8 @@ const cancelDeactivateOrg = () => {
 // Manage modal helper states
 const manageOrgErrors = ref<Record<string, string>>({});
 const newObjectiveText = ref('');
+const newManageSubOrgText = ref('');
+const manageMemberTabFilter = ref<string>('ALL');
 const fileInputRef = ref<HTMLInputElement | null>(null);
 
 const triggerFileInput = () => {
@@ -584,6 +590,7 @@ const filteredOrgs = computed(() => {
       (org.president || '').toLowerCase().includes(query) ||
       (org.facultyAdviser || '').toLowerCase().includes(query) ||
       (org.registeredNumber || '').toLowerCase().includes(query) ||
+      (org.subOrgs || []).some(s => (s || '').toLowerCase().includes(query)) ||
       String(getOrgMemberCount(org)).includes(query) ||
       (org.membersList || []).some(m => 
         (m.fullName || m.name || '').toLowerCase().includes(query) ||
@@ -619,9 +626,74 @@ const openManageModal = (org: StudentOrganization) => {
   if (!clone.attachments) {
     clone.attachments = [];
   }
+  clone.subOrgs = Array.isArray(clone.subOrgs)
+    ? Array.from(new Set(clone.subOrgs.map(s => String(s || '').trim()).filter(Boolean)))
+    : [];
   managingOrg.value = clone;
   newObjectiveText.value = '';
+  newManageSubOrgText.value = '';
+  manageMemberTabFilter.value = 'ALL';
 };
+
+const addManageSubOrg = () => {
+  if (!managingOrg.value) return;
+  const clean = newManageSubOrgText.value.trim();
+  if (!clean) return;
+  if (!Array.isArray(managingOrg.value.subOrgs)) {
+    managingOrg.value.subOrgs = [];
+  }
+  const alreadyExists = managingOrg.value.subOrgs.some(s => s.toLowerCase() === clean.toLowerCase());
+  if (alreadyExists) {
+    emit('showToast', 'Duplicate Sub-Organization', `"${clean}" is already listed under ${managingOrg.value.acronym}.`, 'warning');
+    return;
+  }
+  if (clean.toLowerCase() === (managingOrg.value.acronym || '').trim().toLowerCase()) {
+    emit('showToast', 'Invalid Sub-Organization', 'Sub-organization name cannot match the parent organization acronym.', 'warning');
+    return;
+  }
+  managingOrg.value.subOrgs.push(clean);
+  newManageSubOrgText.value = '';
+};
+
+const removeManageSubOrg = (idx: number) => {
+  if (!managingOrg.value || !Array.isArray(managingOrg.value.subOrgs)) return;
+  const [removed] = managingOrg.value.subOrgs.splice(idx, 1);
+  if (removed) {
+    if (manageMemberTabFilter.value.toLowerCase() === removed.toLowerCase()) {
+      manageMemberTabFilter.value = 'ALL';
+    }
+    (managingOrg.value.membersList || []).forEach(m => {
+      if ((m.subOrg || '').trim().toLowerCase() === removed.toLowerCase()) {
+        m.subOrg = '';
+      }
+    });
+  }
+};
+
+const getManageMemberSubOrgKey = (m: OrganizationMember): string => {
+  const raw = (m.subOrg || '').trim();
+  if (!raw) return 'PARENT';
+  if (managingOrg.value && (isSameOrg(raw, managingOrg.value.id) || isSameOrg(raw, managingOrg.value.acronym))) {
+    return 'PARENT';
+  }
+  return raw;
+};
+
+const getManageMemberCountForTab = (tabKey: string): number => {
+  const list = managingOrg.value?.membersList || [];
+  if (tabKey === 'ALL') return list.length;
+  return list.filter(m => getManageMemberSubOrgKey(m).toLowerCase() === tabKey.toLowerCase()).length;
+};
+
+const manageVisibleMembers = computed<Array<{ member: OrganizationMember; idx: number }>>(() => {
+  const list = managingOrg.value?.membersList || [];
+  return list
+    .map((member, idx) => ({ member, idx }))
+    .filter(({ member }) => {
+      if (manageMemberTabFilter.value === 'ALL') return true;
+      return getManageMemberSubOrgKey(member).toLowerCase() === manageMemberTabFilter.value.toLowerCase();
+    });
+});
 
 // Dynamic Members Table: Add Row
 const addMemberRow = () => {
@@ -629,6 +701,10 @@ const addMemberRow = () => {
   if (!managingOrg.value.membersList) {
     managingOrg.value.membersList = [];
   }
+  const initialSubOrg =
+    manageMemberTabFilter.value !== 'ALL' && manageMemberTabFilter.value !== 'PARENT'
+      ? manageMemberTabFilter.value
+      : '';
   managingOrg.value.membersList.push({
     id: 'mem-' + Date.now() + '-' + Math.random().toString(36).substring(2, 7),
     firstName: '',
@@ -636,7 +712,8 @@ const addMemberRow = () => {
     fullName: '',
     contactNumber: '',
     email: '',
-    role: 'Member'
+    role: 'Member',
+    subOrg: initialSubOrg
   });
 };
 
@@ -715,9 +792,13 @@ const handleSaveOrg = async () => {
   const target = organizationsList.value.find(o => o.id === managingOrg.value?.id);
   if (target) {
     target.name = managingOrg.value.name;
+    target.logo = managingOrg.value.logo;
     target.registeredNumber = managingOrg.value.registeredNumber;
     target.dateOfApplication = managingOrg.value.dateOfApplication;
     target.nature = managingOrg.value.nature;
+    target.subOrgs = Array.isArray(managingOrg.value.subOrgs)
+      ? Array.from(new Set(managingOrg.value.subOrgs.map(s => s.trim()).filter(Boolean)))
+      : [];
     target.objectives = managingOrg.value.objectives?.filter(o => o.trim().length > 0);
     target.membersList = cleanedMembers;
     target.attachments = cleanedAttachments;
@@ -745,6 +826,7 @@ const handleSaveOrg = async () => {
         },
         async () => {
           await saveOrganizationToDb(target);
+          await syncOptionsWithBackend();
           await nextTick();
         }
       );
@@ -880,6 +962,8 @@ const createOrgForm = ref<{
   registeredNumber: string;
   dateOfApplication: string;
   nature: string;
+  subOrgs: string[];
+  newSubOrgText: string;
   objectives: string[];
   newObjectiveText: string;
   membersList: OrganizationMember[];
@@ -891,6 +975,8 @@ const createOrgForm = ref<{
   registeredNumber: '',
   dateOfApplication: new Date().toISOString().split('T')[0],
   nature: 'Academic & Student Governance',
+  subOrgs: [],
+  newSubOrgText: '',
   objectives: [
     'Promote academic excellence, student leadership, and democratic representation across the university.',
     'Formulate and execute semester action plan programs, leadership training, and community initiatives.'
@@ -899,6 +985,8 @@ const createOrgForm = ref<{
   membersList: [],
   attachments: []
 });
+
+const createMemberTabFilter = ref<string>('ALL');
 
 const openCreateModal = () => {
   createOrgErrors.value = {};
@@ -912,6 +1000,8 @@ const openCreateModal = () => {
     registeredNumber: `MSUN-SO-2026-${seqPadded}`,
     dateOfApplication: new Date().toISOString().split('T')[0],
     nature: 'Academic & Student Governance',
+    subOrgs: [],
+    newSubOrgText: '',
     objectives: [
       'Promote academic excellence, student leadership, and democratic representation across the university.',
       'Formulate and execute semester action plan programs, leadership training, and community initiatives.'
@@ -925,15 +1015,73 @@ const openCreateModal = () => {
         fullName: '',
         contactNumber: '',
         email: '',
-        role: 'Member'
+        role: 'Member',
+        subOrg: ''
       }
     ],
     attachments: []
   };
+  createMemberTabFilter.value = 'ALL';
   isCreateModalOpen.value = true;
 };
 
+const addCreateSubOrg = () => {
+  const clean = createOrgForm.value.newSubOrgText.trim();
+  if (!clean) return;
+  if (createOrgForm.value.subOrgs.some(s => s.toLowerCase() === clean.toLowerCase())) {
+    emit('showToast', 'Duplicate Sub-Organization', `"${clean}" is already listed.`, 'warning');
+    return;
+  }
+  if (createOrgForm.value.acronym.trim() && clean.toLowerCase() === createOrgForm.value.acronym.trim().toLowerCase()) {
+    emit('showToast', 'Invalid Sub-Organization', 'Sub-organization name cannot match the parent organization acronym.', 'warning');
+    return;
+  }
+  createOrgForm.value.subOrgs.push(clean);
+  createOrgForm.value.newSubOrgText = '';
+};
+
+const removeCreateSubOrg = (idx: number) => {
+  const [removed] = createOrgForm.value.subOrgs.splice(idx, 1);
+  if (removed) {
+    if (createMemberTabFilter.value.toLowerCase() === removed.toLowerCase()) {
+      createMemberTabFilter.value = 'ALL';
+    }
+    createOrgForm.value.membersList.forEach(m => {
+      if ((m.subOrg || '').trim().toLowerCase() === removed.toLowerCase()) {
+        m.subOrg = '';
+      }
+    });
+  }
+};
+
+const getCreateMemberSubOrgKey = (m: OrganizationMember): string => {
+  const raw = (m.subOrg || '').trim();
+  if (!raw) return 'PARENT';
+  const acr = createOrgForm.value.acronym.trim();
+  if (acr && raw.toLowerCase() === acr.toLowerCase()) return 'PARENT';
+  return raw;
+};
+
+const getCreateMemberCountForTab = (tabKey: string): number => {
+  const list = createOrgForm.value.membersList;
+  if (tabKey === 'ALL') return list.length;
+  return list.filter(m => getCreateMemberSubOrgKey(m).toLowerCase() === tabKey.toLowerCase()).length;
+};
+
+const createVisibleMembers = computed<Array<{ member: OrganizationMember; idx: number }>>(() => {
+  return createOrgForm.value.membersList
+    .map((member, idx) => ({ member, idx }))
+    .filter(({ member }) => {
+      if (createMemberTabFilter.value === 'ALL') return true;
+      return getCreateMemberSubOrgKey(member).toLowerCase() === createMemberTabFilter.value.toLowerCase();
+    });
+});
+
 const addCreateMemberRow = () => {
+  const initialSubOrg =
+    createMemberTabFilter.value !== 'ALL' && createMemberTabFilter.value !== 'PARENT'
+      ? createMemberTabFilter.value
+      : '';
   createOrgForm.value.membersList.push({
     id: 'mem-c-' + Date.now() + '-' + Math.random().toString(36).substring(2, 6),
     firstName: '',
@@ -941,7 +1089,8 @@ const addCreateMemberRow = () => {
     fullName: '',
     contactNumber: '',
     email: '',
-    role: 'Member'
+    role: 'Member',
+    subOrg: initialSubOrg
   });
 };
 
@@ -1057,6 +1206,7 @@ const handleSaveNewOrg = async () => {
     president: presidentName,
     facultyAdviser: 'Designated Faculty Adviser',
     officeLocation: 'Student Activity Center, Room 204',
+    subOrgs: Array.from(new Set(createOrgForm.value.subOrgs.map(s => s.trim()).filter(Boolean))),
     objectives: createOrgForm.value.objectives.filter(o => o.trim().length > 0),
     membersList: validMembers,
     attachments: createOrgForm.value.attachments
@@ -1078,6 +1228,7 @@ const handleSaveNewOrg = async () => {
       },
       async () => {
         await saveOrganizationToDb(newOrg);
+        await syncOptionsWithBackend();
         await nextTick();
       }
     );
@@ -1201,6 +1352,24 @@ const handleSaveNewOrg = async () => {
           <div class="p-3 bg-slate-100/80 rounded-xl border border-slate-200/90 flex items-center justify-between my-2.5">
             <span class="text-xs font-bold text-slate-500 uppercase tracking-wider">Registered No.</span>
             <span class="font-extrabold text-xs sm:text-sm text-slate-900">{{ org.registeredNumber || 'MSUN-SO-2026' }}</span>
+          </div>
+
+          <!-- Sub-Organizations Chips (only shown when sub-orgs are registered) -->
+          <div
+            v-if="org.subOrgs && org.subOrgs.length > 0"
+            class="flex items-center gap-1.5 flex-wrap my-2 px-3 py-2 bg-indigo-50/50 rounded-xl border border-indigo-100"
+          >
+            <span class="text-[10px] font-bold text-indigo-700 uppercase tracking-wider inline-flex items-center gap-1 mr-1">
+              <Layers class="w-3 h-3" />
+              <span>Sub-Orgs:</span>
+            </span>
+            <span
+              v-for="sub in org.subOrgs"
+              :key="`${org.id}-sub-${sub}`"
+              class="text-[10px] font-bold px-2 py-0.5 rounded-md bg-white text-indigo-800 border border-indigo-200 shadow-2xs"
+            >
+              {{ sub }}
+            </span>
           </div>
 
           <!-- Members Count & Attachment Count Grid (Restricted: only shown if user belongs to the organization or has admin permissions) -->
@@ -1499,6 +1668,67 @@ const handleSaveNewOrg = async () => {
             </div>
           </div>
 
+          <!-- 1B. SUB-ORGANIZATIONS MANAGEMENT (Synced with Options Manager) -->
+          <div class="bg-white border border-slate-200/90 rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-2xs">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200/80 pb-2.5">
+              <div>
+                <div class="flex items-center gap-2">
+                  <Layers class="w-4 h-4 text-indigo-700" />
+                  <h4 class="text-xs font-extrabold text-slate-900 uppercase tracking-wider">
+                    Sub-Organizations
+                  </h4>
+                  <span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200">
+                    {{ managingOrg.subOrgs?.length || 0 }} Registered
+                  </span>
+                </div>
+                <p class="text-xs text-slate-500 mt-0.5">
+                  Add or remove sub-organizations under <strong>{{ managingOrg.acronym }}</strong>. Automatically synced with Options Manager and Account Creation.
+                </p>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-2">
+              <input
+                v-model="newManageSubOrgText"
+                type="text"
+                placeholder="e.g., BITS, SYAHR, JPMAP, JMA..."
+                @keydown.enter.prevent="addManageSubOrg"
+                class="flex-1 px-3.5 py-2 text-xs font-semibold border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-600 bg-white"
+              />
+              <button
+                type="button"
+                @click="addManageSubOrg"
+                :disabled="!newManageSubOrgText.trim()"
+                class="btn-primary btn-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
+              >
+                <Plus class="w-3.5 h-3.5" />
+                <span>Add Sub-Org</span>
+              </button>
+            </div>
+
+            <div v-if="managingOrg.subOrgs && managingOrg.subOrgs.length > 0" class="flex flex-wrap gap-2">
+              <span
+                v-for="(sub, sIdx) in managingOrg.subOrgs"
+                :key="`manage-sub-${sub}-${sIdx}`"
+                class="inline-flex items-center gap-1.5 pl-3 pr-1.5 py-1 rounded-xl text-xs font-bold bg-indigo-50 text-indigo-800 border border-indigo-200"
+              >
+                <Layers class="w-3 h-3 text-indigo-600" />
+                <span>{{ sub }}</span>
+                <button
+                  type="button"
+                  @click="removeManageSubOrg(sIdx)"
+                  class="p-0.5 rounded-md text-indigo-500 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                  :title="`Remove ${sub}`"
+                >
+                  <X class="w-3.5 h-3.5" />
+                </button>
+              </span>
+            </div>
+            <div v-else class="p-3 text-center text-xs text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+              No sub-organizations registered for {{ managingOrg.acronym }}. Leave empty if this organization has no sub-organizations.
+            </div>
+          </div>
+
           <!-- 2. OBJECTIVES OF THE ORGANIZATIONS -->
           <div class="bg-white border border-slate-200/90 rounded-2xl p-4 sm:p-5 space-y-4 shadow-2xs">
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200/80 pb-2.5">
@@ -1586,6 +1816,57 @@ const handleSaveNewOrg = async () => {
               </button>
             </div>
 
+            <!-- Sub-Organization Tab Filtering for Members (shown when org has sub-organizations) -->
+            <div v-if="managingOrg.subOrgs && managingOrg.subOrgs.length > 0" class="flex items-center gap-1.5 flex-wrap bg-slate-50/90 p-1.5 rounded-xl border border-slate-200/90">
+              <button
+                type="button"
+                @click="manageMemberTabFilter = 'ALL'"
+                class="px-3 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1.5"
+                :class="manageMemberTabFilter === 'ALL'
+                  ? 'bg-blue-900 text-white shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-white'"
+              >
+                <span>All</span>
+                <span
+                  class="px-1.5 py-0.2 rounded-full text-[10px]"
+                  :class="manageMemberTabFilter === 'ALL' ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'"
+                >{{ getManageMemberCountForTab('ALL') }}</span>
+              </button>
+
+              <button
+                type="button"
+                @click="manageMemberTabFilter = 'PARENT'"
+                class="px-3 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1.5"
+                :class="manageMemberTabFilter === 'PARENT'
+                  ? 'bg-blue-900 text-white shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-white'"
+              >
+                <span>{{ managingOrg.acronym }}</span>
+                <span
+                  class="px-1.5 py-0.2 rounded-full text-[10px]"
+                  :class="manageMemberTabFilter === 'PARENT' ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'"
+                >{{ getManageMemberCountForTab('PARENT') }}</span>
+              </button>
+
+              <button
+                v-for="sub in managingOrg.subOrgs"
+                :key="`manage-mem-tab-${sub}`"
+                type="button"
+                @click="manageMemberTabFilter = sub"
+                class="px-3 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1.5"
+                :class="manageMemberTabFilter === sub
+                  ? 'bg-indigo-700 text-white shadow-2xs'
+                  : 'text-slate-600 hover:text-indigo-800 hover:bg-white'"
+              >
+                <Layers class="w-3 h-3 opacity-80" />
+                <span>{{ sub }}</span>
+                <span
+                  class="px-1.5 py-0.2 rounded-full text-[10px]"
+                  :class="manageMemberTabFilter === sub ? 'bg-white/20 text-white' : 'bg-indigo-100 text-indigo-800'"
+                >{{ getManageMemberCountForTab(sub) }}</span>
+              </button>
+            </div>
+
             <!-- Members Interactive Table -->
             <div class="border border-slate-200 rounded-xl overflow-hidden shadow-2xs">
               <div class="overflow-x-auto max-h-72">
@@ -1595,19 +1876,20 @@ const handleSaveNewOrg = async () => {
                       <th class="py-2.5 px-3 w-10 text-center">#</th>
                       <th class="py-2.5 px-3 min-w-[140px]">First Name <span class="text-rose-500">*</span></th>
                       <th class="py-2.5 px-3 min-w-[140px]">Last Name <span class="text-rose-500">*</span></th>
-                      <th class="py-2.5 px-3 min-w-[160px]">Contact Numbers <span class="text-rose-500">*</span></th>
-                      <th class="py-2.5 px-3 min-w-[210px]">Email Address</th>
+                      <th v-if="managingOrg.subOrgs && managingOrg.subOrgs.length > 0" class="py-2.5 px-3 min-w-[130px]">Sub-Org</th>
+                      <th class="py-2.5 px-3 min-w-[150px]">Contact Numbers <span class="text-rose-500">*</span></th>
+                      <th class="py-2.5 px-3 min-w-[200px]">Email Address</th>
                       <th class="py-2.5 px-3 w-14 text-center">Action</th>
                     </tr>
                   </thead>
                   <tbody class="divide-y divide-slate-100 bg-white">
                     <tr
-                      v-for="(member, idx) in managingOrg.membersList"
+                      v-for="({ member, idx }, rowNum) in manageVisibleMembers"
                       :key="member.id || idx"
                       class="hover:bg-slate-50/80 transition-colors"
                     >
                       <td class="py-2 px-3 text-center text-slate-400 font-bold">
-                        {{ idx + 1 }}
+                        {{ rowNum + 1 }}
                       </td>
                       <td class="py-2 px-3 align-top">
                         <input
@@ -1632,6 +1914,15 @@ const handleSaveNewOrg = async () => {
                           placeholder="e.g., Dela Cruz"
                           class="w-full px-2.5 py-1.5 text-xs font-semibold border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-900 bg-white"
                         />
+                      </td>
+                      <td v-if="managingOrg.subOrgs && managingOrg.subOrgs.length > 0" class="py-2 px-3 align-top">
+                        <select
+                          v-model="member.subOrg"
+                          class="w-full px-2 py-1.5 text-xs font-semibold border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-600 bg-white"
+                        >
+                          <option value="">{{ managingOrg.acronym }} (Parent)</option>
+                          <option v-for="sub in managingOrg.subOrgs" :key="`opt-m-${sub}`" :value="sub">{{ sub }}</option>
+                        </select>
                       </td>
                       <td class="py-2 px-3 align-top">
                         <input
@@ -1677,9 +1968,9 @@ const handleSaveNewOrg = async () => {
                       </td>
                     </tr>
 
-                    <tr v-if="!managingOrg.membersList || managingOrg.membersList.length === 0">
-                      <td colspan="6" class="py-6 text-center text-slate-400 text-xs">
-                        No members recorded yet. Click <strong>+ Add Row</strong> above to add member details.
+                    <tr v-if="manageVisibleMembers.length === 0">
+                      <td :colspan="managingOrg.subOrgs && managingOrg.subOrgs.length > 0 ? 7 : 6" class="py-6 text-center text-slate-400 text-xs">
+                        No members recorded for this tab yet. Click <strong>+ Add Row</strong> above to add member details.
                       </td>
                     </tr>
                   </tbody>
@@ -2057,6 +2348,67 @@ const handleSaveNewOrg = async () => {
             </div>
           </div>
 
+          <!-- 1B. SUB-ORGANIZATIONS (Optional, Synced with Options Manager) -->
+          <div class="bg-white border border-slate-200/90 rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-2xs">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200/80 pb-2.5">
+              <div>
+                <div class="flex items-center gap-2">
+                  <Layers class="w-4 h-4 text-indigo-700" />
+                  <h4 class="text-xs font-extrabold text-slate-900 uppercase tracking-wider">
+                    Sub-Organizations <span class="text-[10px] font-normal text-slate-500 normal-case">(Optional)</span>
+                  </h4>
+                  <span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200">
+                    {{ createOrgForm.subOrgs.length }} Added
+                  </span>
+                </div>
+                <p class="text-xs text-slate-500 mt-0.5">
+                  Add sub-organizations under this organization. Automatically synced with Options Manager and Account Creation.
+                </p>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-2">
+              <input
+                v-model="createOrgForm.newSubOrgText"
+                type="text"
+                placeholder="e.g., BITS, SYAHR, JPMAP..."
+                @keydown.enter.prevent="addCreateSubOrg"
+                class="flex-1 px-3.5 py-2 text-xs font-semibold border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-600 bg-white"
+              />
+              <button
+                type="button"
+                @click="addCreateSubOrg"
+                :disabled="!createOrgForm.newSubOrgText.trim()"
+                class="btn-primary btn-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
+              >
+                <Plus class="w-3.5 h-3.5" />
+                <span>Add Sub-Org</span>
+              </button>
+            </div>
+
+            <div v-if="createOrgForm.subOrgs.length > 0" class="flex flex-wrap gap-2">
+              <span
+                v-for="(sub, sIdx) in createOrgForm.subOrgs"
+                :key="`create-sub-${sub}-${sIdx}`"
+                class="inline-flex items-center gap-1.5 pl-3 pr-1.5 py-1 rounded-xl text-xs font-bold bg-indigo-50 text-indigo-800 border border-indigo-200"
+              >
+                <Layers class="w-3 h-3 text-indigo-600" />
+                <span>{{ sub }}</span>
+                <button
+                  type="button"
+                  @click="removeCreateSubOrg(sIdx)"
+                  class="p-0.5 rounded-md text-indigo-500 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                  :title="`Remove ${sub}`"
+                >
+                  <X class="w-3.5 h-3.5" />
+                </button>
+              </span>
+            </div>
+            <div v-else class="p-3 text-center text-xs text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+              No sub-organizations added. Leave empty if this organization has no sub-organizations.
+            </div>
+          </div>
+
           <!-- 2. OBJECTIVES OF THE ORGANIZATIONS -->
           <div class="bg-white border border-slate-200/90 rounded-2xl p-4 sm:p-5 space-y-4 shadow-2xs">
             <div class="flex items-center justify-between border-b border-slate-200/80 pb-2.5">
@@ -2133,6 +2485,57 @@ const handleSaveNewOrg = async () => {
               </button>
             </div>
 
+            <!-- Sub-Organization Tab Filter for Create Members -->
+            <div v-if="createOrgForm.subOrgs.length > 0" class="flex items-center gap-1.5 flex-wrap bg-slate-50/90 p-1.5 rounded-xl border border-slate-200/90">
+              <button
+                type="button"
+                @click="createMemberTabFilter = 'ALL'"
+                class="px-3 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1.5"
+                :class="createMemberTabFilter === 'ALL'
+                  ? 'bg-blue-900 text-white shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-white'"
+              >
+                <span>All</span>
+                <span
+                  class="px-1.5 py-0.2 rounded-full text-[10px]"
+                  :class="createMemberTabFilter === 'ALL' ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'"
+                >{{ getCreateMemberCountForTab('ALL') }}</span>
+              </button>
+
+              <button
+                type="button"
+                @click="createMemberTabFilter = 'PARENT'"
+                class="px-3 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1.5"
+                :class="createMemberTabFilter === 'PARENT'
+                  ? 'bg-blue-900 text-white shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-white'"
+              >
+                <span>{{ createOrgForm.acronym || 'Parent Org' }}</span>
+                <span
+                  class="px-1.5 py-0.2 rounded-full text-[10px]"
+                  :class="createMemberTabFilter === 'PARENT' ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'"
+                >{{ getCreateMemberCountForTab('PARENT') }}</span>
+              </button>
+
+              <button
+                v-for="sub in createOrgForm.subOrgs"
+                :key="`create-mem-tab-${sub}`"
+                type="button"
+                @click="createMemberTabFilter = sub"
+                class="px-3 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1.5"
+                :class="createMemberTabFilter === sub
+                  ? 'bg-indigo-700 text-white shadow-2xs'
+                  : 'text-slate-600 hover:text-indigo-800 hover:bg-white'"
+              >
+                <Layers class="w-3 h-3 opacity-80" />
+                <span>{{ sub }}</span>
+                <span
+                  class="px-1.5 py-0.2 rounded-full text-[10px]"
+                  :class="createMemberTabFilter === sub ? 'bg-white/20 text-white' : 'bg-indigo-100 text-indigo-800'"
+                >{{ getCreateMemberCountForTab(sub) }}</span>
+              </button>
+            </div>
+
             <!-- Members Table -->
             <div class="border border-slate-200 rounded-xl overflow-hidden bg-white">
               <div class="overflow-x-auto">
@@ -2142,6 +2545,7 @@ const handleSaveNewOrg = async () => {
                       <th class="py-2.5 px-3 w-10 text-center">#</th>
                       <th class="py-2.5 px-3 min-w-[140px]">First Name *</th>
                       <th class="py-2.5 px-3 min-w-[140px]">Last Name *</th>
+                      <th v-if="createOrgForm.subOrgs.length > 0" class="py-2.5 px-3 min-w-[130px]">Sub-Org</th>
                       <th class="py-2.5 px-3 min-w-[150px]">Contact Numbers</th>
                       <th class="py-2.5 px-3 min-w-[200px]">Email Address</th>
                       <th class="py-2.5 px-3 w-12 text-center">Action</th>
@@ -2149,12 +2553,12 @@ const handleSaveNewOrg = async () => {
                   </thead>
                   <tbody class="divide-y divide-slate-100">
                     <tr
-                      v-for="(member, idx) in createOrgForm.membersList"
+                      v-for="({ member, idx }, rowNum) in createVisibleMembers"
                       :key="member.id || idx"
                       class="hover:bg-slate-50/60 transition-colors"
                     >
                       <td class="py-2.5 px-3 text-center text-slate-400 font-bold text-xs">
-                        {{ idx + 1 }}
+                        {{ rowNum + 1 }}
                       </td>
                       <td class="py-2 px-3 align-top">
                         <input
@@ -2179,6 +2583,15 @@ const handleSaveNewOrg = async () => {
                           placeholder="e.g. Santos"
                           class="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-1 focus:ring-blue-900 font-medium"
                         />
+                      </td>
+                      <td v-if="createOrgForm.subOrgs.length > 0" class="py-2 px-3 align-top">
+                        <select
+                          v-model="member.subOrg"
+                          class="w-full px-2 py-1.5 text-xs font-semibold border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-indigo-600 bg-white"
+                        >
+                          <option value="">{{ createOrgForm.acronym || 'Parent Org' }}</option>
+                          <option v-for="sub in createOrgForm.subOrgs" :key="`opt-c-${sub}`" :value="sub">{{ sub }}</option>
+                        </select>
                       </td>
                       <td class="py-2 px-3 align-top">
                         <input
@@ -2223,9 +2636,9 @@ const handleSaveNewOrg = async () => {
                         </button>
                       </td>
                     </tr>
-                    <tr v-if="createOrgForm.membersList.length === 0">
-                      <td colspan="6" class="py-6 text-center text-slate-400 text-xs">
-                        No members added yet. Click <strong>+ Add Row</strong> above to add members.
+                    <tr v-if="createVisibleMembers.length === 0">
+                      <td :colspan="createOrgForm.subOrgs.length > 0 ? 7 : 6" class="py-6 text-center text-slate-400 text-xs">
+                        No members added for this tab yet. Click <strong>+ Add Row</strong> above to add members.
                       </td>
                     </tr>
                   </tbody>

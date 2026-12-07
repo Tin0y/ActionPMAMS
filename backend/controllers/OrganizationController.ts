@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { organizationRepository } from '../repositories/OrganizationRepository';
 import { userRepository } from '../repositories/UserRepository';
+import { optionRepository } from '../repositories/OptionRepository';
 import { ApiResponse } from '../entities/types';
 import { StudentOrganization, OrganizationMember, UserAccount } from '../../src/types';
 import { getAccountDisplayRole, isSameOrg } from '../../src/utils/organizationUtils';
@@ -129,9 +130,95 @@ function resolveDeanFromUsers(org: StudentOrganization): string {
   return match?.name?.trim() || '';
 }
 
+function resolveSubOrgsForOrg(org: StudentOrganization): string[] {
+  const allSubOrgOptions = optionRepository.getAll('sub_organization', false);
+  const orgScopedOptions = allSubOrgOptions.filter((opt) => {
+    const pId = String(opt.metadata?.parentOrgId || '').trim();
+    const pAcr = String(opt.metadata?.parentOrgAcronym || '').trim();
+    return (
+      (pId && (isSameOrg(pId, org.id) || isSameOrg(pId, org.acronym))) ||
+      (pAcr && (isSameOrg(pAcr, org.id) || isSameOrg(pAcr, org.acronym)))
+    );
+  });
+
+  if (orgScopedOptions.length > 0) {
+    const activeVals: string[] = [];
+    const seen = new Set<string>();
+    for (const opt of orgScopedOptions) {
+      if (opt.isActive === false) continue;
+      const val = (opt.value || opt.label || '').trim();
+      if (!val) continue;
+      const key = val.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        activeVals.push(val);
+      }
+    }
+    return activeVals;
+  }
+
+  return Array.isArray(org.subOrgs)
+    ? Array.from(new Set(org.subOrgs.map(s => String(s || '').trim()).filter(Boolean)))
+    : [];
+}
+
+async function syncOrgSubOrgsToOptions(org: StudentOrganization): Promise<void> {
+  const desired = Array.isArray(org.subOrgs)
+    ? Array.from(new Set(org.subOrgs.map(s => String(s || '').trim()).filter(Boolean)))
+    : [];
+  const desiredLower = new Set(desired.map(s => s.toLowerCase()));
+
+  const existingOpts = optionRepository.getAll('sub_organization', false).filter((opt) => {
+    const pId = String(opt.metadata?.parentOrgId || '').trim();
+    const pAcr = String(opt.metadata?.parentOrgAcronym || '').trim();
+    return (
+      (pId && (isSameOrg(pId, org.id) || isSameOrg(pId, org.acronym))) ||
+      (pAcr && (isSameOrg(pAcr, org.id) || isSameOrg(pAcr, org.acronym)))
+    );
+  });
+
+  // Remove or deactivate options no longer in org.subOrgs
+  for (const opt of existingOpts) {
+    const optValLower = (opt.value || opt.label || '').trim().toLowerCase();
+    if (!desiredLower.has(optValLower)) {
+      try {
+        await optionRepository.delete(opt.id);
+      } catch {
+        await optionRepository.update(opt.id, { isActive: false });
+      }
+    } else if (opt.isActive === false) {
+      await optionRepository.update(opt.id, { isActive: true });
+    }
+  }
+
+  // Create any newly added sub-organizations in Options Manager
+  const existingValsLower = new Set(existingOpts.map(o => (o.value || o.label || '').trim().toLowerCase()));
+  let orderCounter = existingOpts.length + 1;
+  for (const subName of desired) {
+    if (!existingValsLower.has(subName.toLowerCase())) {
+      const slug = `${org.id}_${subName}`.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+      await optionRepository.create({
+        id: `opt_suborg_${slug}_${Date.now().toString(36)}`,
+        category: 'sub_organization',
+        label: subName,
+        value: subName,
+        description: `Sub-organization under ${org.acronym || org.id}`,
+        order: orderCounter++,
+        isActive: true,
+        isSystemProtected: false,
+        metadata: {
+          parentOrgId: org.id,
+          parentOrgAcronym: org.acronym || org.id
+        }
+      });
+    }
+  }
+}
+
 function mergeAccountMembersIntoOrg(org: StudentOrganization): StudentOrganization {
   const existing: OrganizationMember[] = Array.isArray(org.membersList) ? [...org.membersList] : [];
   const users = userRepository.findAll();
+  const resolvedSubOrgs = resolveSubOrgsForOrg(org);
 
   for (const u of users) {
     if (u.isActive === false) continue;
@@ -146,29 +233,42 @@ function mergeAccountMembersIntoOrg(org: StudentOrganization): StudentOrganizati
 
     if (!matchingEntry) continue;
 
+    const actualCandidate = (matchingEntry.actualOrg || '').trim();
+    const isDistinctSubOrg =
+      Boolean(actualCandidate) &&
+      !isSameOrg(actualCandidate, org.id) &&
+      !isSameOrg(actualCandidate, org.acronym);
+    const memberSubOrg = isDistinctSubOrg ? actualCandidate : undefined;
+
     const fullName = (u.name || `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.email || '').trim();
     const emailLower = (u.email || '').trim().toLowerCase();
     const nameLower = fullName.toLowerCase();
-    const alreadyExists = existing.some((m) => {
+    const existingMember = existing.find((m) => {
       const mEmail = (m.email || '').trim().toLowerCase();
       const mName = (m.fullName || `${m.firstName || ''} ${m.lastName || ''}`.trim()).toLowerCase();
       return (emailLower && mEmail === emailLower) || (nameLower && mName === nameLower) || m.id === `acc-${u.id}`;
     });
 
-    if (!alreadyExists && fullName) {
+    if (existingMember) {
+      if (!existingMember.subOrg && memberSubOrg) {
+        existingMember.subOrg = memberSubOrg;
+      }
+    } else if (fullName) {
       existing.push({
         id: `acc-${u.id}`,
         firstName: u.firstName || fullName.split(' ')[0] || '',
         lastName: u.lastName || fullName.split(' ').slice(1).join(' ') || '',
         fullName,
         email: u.email,
-        role: matchingEntry.displayRole
+        role: matchingEntry.displayRole,
+        subOrg: memberSubOrg
       });
     }
   }
 
   return {
     ...org,
+    subOrgs: resolvedSubOrgs,
     president: resolvePresidentFromUsers(org),
     facultyAdviser: resolveAdviserFromUsers(org) || org.facultyAdviser,
     collegeDean: resolveDeanFromUsers(org) || org.collegeDean,
@@ -392,6 +492,9 @@ organizationController.post('/', requireAdmin, async (req: AuthenticatedRequest,
   const attachments = Array.isArray(body.attachments)
     ? body.attachments
     : (existing?.attachments || []);
+  const subOrgs = Array.isArray(body.subOrgs)
+    ? Array.from(new Set(body.subOrgs.map((s: any) => String(s || '').trim()).filter(Boolean)))
+    : (existing?.subOrgs || []);
 
   const toSave: StudentOrganization = {
     ...(existing || {}),
@@ -402,6 +505,7 @@ organizationController.post('/', requireAdmin, async (req: AuthenticatedRequest,
     status: body.status || existing?.status || 'Active',
     registeredNumber: body.registeredNumber || existing?.registeredNumber || `MSUN-SO-${new Date().getFullYear()}`,
     dateOfApplication: body.dateOfApplication || existing?.dateOfApplication || new Date().toISOString().split('T')[0],
+    subOrgs,
     membersList,
     attachments,
     memberCount: membersList.length,
@@ -410,6 +514,9 @@ organizationController.post('/', requireAdmin, async (req: AuthenticatedRequest,
 
   try {
     const saved = await organizationRepository.save(toSave);
+    if (Array.isArray(body.subOrgs)) {
+      await syncOrgSubOrgsToOptions(saved);
+    }
     recordAuditLog({
       actor: req.authUser,
       action: existing ? 'ORG_UPDATE' : 'ORG_CREATE',
@@ -474,11 +581,15 @@ organizationController.put('/:id', requireAdmin, async (req: AuthenticatedReques
   const attachments = Array.isArray(req.body.attachments)
     ? req.body.attachments
     : (existing.attachments || []);
+  const subOrgs = Array.isArray(req.body.subOrgs)
+    ? Array.from(new Set(req.body.subOrgs.map((s: any) => String(s || '').trim()).filter(Boolean)))
+    : (existing.subOrgs || []);
 
   const toSave: StudentOrganization = {
     ...existing,
     ...req.body,
     id: existing.id,
+    subOrgs,
     membersList,
     attachments,
     memberCount: membersList.length,
@@ -487,6 +598,9 @@ organizationController.put('/:id', requireAdmin, async (req: AuthenticatedReques
 
   try {
     const saved = await organizationRepository.save(toSave);
+    if (Array.isArray(req.body.subOrgs)) {
+      await syncOrgSubOrgsToOptions(saved);
+    }
     recordAuditLog({
       actor: req.authUser,
       action: 'ORG_UPDATE',

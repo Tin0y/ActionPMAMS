@@ -156,6 +156,7 @@ export class OptionRepository {
           description = EXCLUDED.description,
           display_order = EXCLUDED.display_order,
           is_active = EXCLUDED.is_active,
+          metadata = EXCLUDED.metadata,
           updated_at = EXCLUDED.updated_at;
       `);
     } catch (err: any) {
@@ -194,6 +195,7 @@ export class OptionRepository {
           description = ${sqlEscape(updated.description || '')},
           display_order = ${updated.order},
           is_active = ${updated.isActive ? 'TRUE' : 'FALSE'},
+          metadata = ${sqlEscape(updated.metadata || {})},
           updated_at = ${sqlEscape(now)}
         WHERE id = ${sqlEscape(id)};
       `);

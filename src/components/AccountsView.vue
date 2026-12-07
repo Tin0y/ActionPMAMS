@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue';
+import { ref, computed, watch, onMounted } from 'vue';
 import { UserAccount, UserRole, OrgId, Activity, StudentOrganization, AdditionalOrgAffiliation, formatUserRole } from '../types';
 import {
   Users,
@@ -32,6 +32,7 @@ import {
 } from 'lucide-vue-next';
 import { ORGANIZATIONS, INITIAL_USER_ACCOUNTS } from '../data/initialData';
 import { isCustomAvatarUrl } from '../services/auth';
+import { systemOptions, syncOptionsWithBackend } from '../services/optionsService';
 import OrgSelectDropdown from './OrgSelectDropdown.vue';
 
 const formatAccountCreatedDate = (dateStr?: string, userEmail?: string): string => {
@@ -93,8 +94,15 @@ import {
   SYSTEM_ASSIGNABLE_ROLES
 } from '../utils/organizationUtils';
 
+onMounted(() => {
+  syncOptionsWithBackend().catch(() => {});
+});
+
 const allOrgOptions = computed(() =>
-  buildOrganizationOptions(props.organizations && props.organizations.length > 0 ? props.organizations : ORGANIZATIONS)
+  buildOrganizationOptions(
+    props.organizations && props.organizations.length > 0 ? props.organizations : ORGANIZATIONS,
+    systemOptions.value
+  )
 );
 const universityOffices = computed(() => allOrgOptions.value.filter(o => o.category === 'office'));
 const studentOrganizations = computed(() => allOrgOptions.value.filter(o => o.category === 'student_org'));
@@ -188,6 +196,7 @@ watch(
 );
 
 const createSelectedOrgConfig = computed(() => allOrgOptions.value.find(o => o.value === createForm.value.organization));
+const createIsStudentOrg = computed(() => createSelectedOrgConfig.value?.category === 'student_org');
 const createAvailableSubOrgs = computed(() => createSelectedOrgConfig.value?.subOrgs || []);
 const createHasSubOrgs = computed(() => createAvailableSubOrgs.value.length > 0);
 const createAvailableRoles = computed(() => createSelectedOrgConfig.value?.roles || []);
@@ -209,6 +218,9 @@ const handleCreateOrgChange = () => {
   createForm.value.selectedRole = '';
   createForm.value.customRole = '';
   createForm.value.assignedRoles = [];
+  if (!createIsStudentOrg.value) {
+    createForm.value.additionalOrgs = [];
+  }
   delete createErrors.value.organization;
   delete createErrors.value.subOrg;
   delete createErrors.value.selectedRole;
@@ -505,6 +517,7 @@ const editForm = ref<{
 const editErrors = ref<Record<string, string>>({});
 
 const editSelectedOrgConfig = computed(() => allOrgOptions.value.find(o => o.value === editForm.value.organization));
+const editIsStudentOrg = computed(() => editSelectedOrgConfig.value?.category === 'student_org');
 const editAvailableSubOrgs = computed(() => editSelectedOrgConfig.value?.subOrgs || []);
 const editHasSubOrgs = computed(() => editAvailableSubOrgs.value.length > 0);
 const editAvailableRoles = computed(() => editSelectedOrgConfig.value?.roles || []);
@@ -526,6 +539,9 @@ const handleEditOrgChange = () => {
   editForm.value.selectedRole = '';
   editForm.value.customRole = '';
   editForm.value.assignedRoles = [];
+  if (!editIsStudentOrg.value) {
+    editForm.value.additionalOrgs = [];
+  }
   delete editErrors.value.organization;
   delete editErrors.value.subOrg;
   delete editErrors.value.selectedRole;
@@ -1452,15 +1468,15 @@ const cancelDeactivateAccount = () => {
             </div>
           </div>
 
-          <!-- Additional Organizations (Multi-Organization Affiliation) -->
-          <div class="space-y-2.5">
+          <!-- Additional Organizations (Only shown when a Student Organization is selected) -->
+          <div v-if="createIsStudentOrg" class="space-y-2.5">
             <div class="flex items-center justify-between gap-2">
               <div class="min-w-0">
                 <label class="block text-xs font-semibold text-slate-700">
                   Other Organizations <span class="text-[10px] font-normal text-slate-500">(Optional)</span>
                 </label>
                 <p class="text-[10px] text-slate-500">
-                  Assign additional organizations if this person belongs to more than one organization.
+                  Assign additional student organizations if this person belongs to more than one organization.
                 </p>
               </div>
               <button
@@ -1497,12 +1513,12 @@ const cancelDeactivateAccount = () => {
               <div :class="getSubOrgsForValue(addRow.organization).length > 0 ? 'grid grid-cols-1 sm:grid-cols-2 gap-2.5' : 'space-y-2.5'">
                 <div>
                   <label class="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Organization / Office <span class="text-rose-500">*</span>
+                    Student Organization <span class="text-rose-500">*</span>
                   </label>
                   <OrgSelectDropdown
                     :id="`create-add-org-${idx}`"
                     v-model="addRow.organization"
-                    :offices="universityOffices"
+                    :offices="[]"
                     :student-orgs="studentOrganizations"
                     :has-error="Boolean(createErrors[`addOrg_${idx}_organization`])"
                     @change="handleCreateAdditionalOrgChange(idx)"
@@ -1983,15 +1999,15 @@ const cancelDeactivateAccount = () => {
             </div>
           </div>
 
-          <!-- Additional Organizations (Multi-Organization Affiliation) -->
-          <div class="space-y-2.5">
+          <!-- Additional Organizations (Only shown when a Student Organization is selected) -->
+          <div v-if="editIsStudentOrg" class="space-y-2.5">
             <div class="flex items-center justify-between gap-2">
               <div class="min-w-0">
                 <label class="block text-xs font-semibold text-slate-700">
                   Other Organizations <span class="text-[10px] font-normal text-slate-500">(Optional)</span>
                 </label>
                 <p class="text-[10px] text-slate-500">
-                  Assign additional organizations if this person belongs to more than one organization.
+                  Assign additional student organizations if this person belongs to more than one organization.
                 </p>
               </div>
               <button
@@ -2028,12 +2044,12 @@ const cancelDeactivateAccount = () => {
               <div :class="getSubOrgsForValue(addRow.organization).length > 0 ? 'grid grid-cols-1 sm:grid-cols-2 gap-2.5' : 'space-y-2.5'">
                 <div>
                   <label class="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Organization / Office <span class="text-rose-500">*</span>
+                    Student Organization <span class="text-rose-500">*</span>
                   </label>
                   <OrgSelectDropdown
                     :id="`edit-add-org-${idx}`"
                     v-model="addRow.organization"
-                    :offices="universityOffices"
+                    :offices="[]"
                     :student-orgs="studentOrganizations"
                     :has-error="Boolean(editErrors[`addOrg_${idx}_organization`])"
                     @change="handleEditAdditionalOrgChange(idx)"
