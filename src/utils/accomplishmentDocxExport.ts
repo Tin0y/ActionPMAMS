@@ -25,10 +25,11 @@ import {
   resolveReviewedBySignatory,
   resolveRecordedBySignatory
 } from './accomplishmentSignatories';
+import { resolveControlNumberOrg, resolveControlNumberYear } from './controlNumber';
 
 /**
  * Resolves the official Control Code matching MSUN standard:
- * e.g., MSUN-CBIT-ACRPT-001-2026-REV00 or user-provided
+ * e.g., MSUN-CBIT-ACRPT-001-2027-REV00 or MSUN-CBIT-ACRPT-_____-2027-REV___
  */
 export function getAccomplishmentControlNo(
   activity?: Activity | null,
@@ -37,11 +38,9 @@ export function getAccomplishmentControlNo(
   if (form?.controlNumber && form.controlNumber.trim()) {
     return form.controlNumber.trim();
   }
-  const org = (activity?.orgId || 'CBIT').toUpperCase();
-  const rawId = activity?.id ? String(activity.id).replace(/\D/g, '').slice(-3) : '001';
-  const idNum = (rawId || '001').padStart(3, '0');
-  const year = activity?.fiscalYear ? activity.fiscalYear.replace(/\D/g, '') || '2026' : '2026';
-  return `MSUN-${org}-ACRPT-${idNum}-${year}-REV00`;
+  const org = resolveControlNumberOrg(activity);
+  const year = resolveControlNumberYear(activity);
+  return `MSUN-${org}-ACRPT-_____-${year}-REV___`;
 }
 
 /**

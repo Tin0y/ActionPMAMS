@@ -28,6 +28,8 @@ import { getDadControlNo, resolveDadOrgAcronym, resolveDadPoeLine } from '../uti
 import { resolveActivityDates, extractIsoDate, extractCalendarDaysFromWeekLabel } from '../utils/activityDate';
 import { stripBudgetFormulaSuffix } from '../utils/budgetFormat';
 import DadDocumentModal from './DadDocumentModal.vue';
+import ControlNumberField from './ControlNumberField.vue';
+import { resolveControlNumberOrg, resolveControlNumberYear } from '../utils/controlNumber';
 import { detectDadVenueConflicts, ConflictItem } from '../utils/conflictDetection';
 import { 
   X, 
@@ -1145,7 +1147,7 @@ const handleSaveDraft = () => {
             <!-- Grid Layout -->
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
               <!-- Activity Title -->
-              <div>
+              <div class="col-span-1 md:col-span-2">
                 <label class="block font-bold text-slate-700 mb-1">Activity Title *</label>
                 <input
                   type="text"
@@ -1156,17 +1158,14 @@ const handleSaveDraft = () => {
                 />
               </div>
 
-              <!-- Control Number -->
-              <div>
-                <label class="block font-bold text-slate-700 mb-1">Control Number *</label>
-                <input
-                  type="text"
-                  v-model="form.controlNumber"
-                  :disabled="isFormReadOnly"
-                  placeholder="MSUN-SSC-DAD-_____-2026-REV___"
-                  class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-900 disabled:bg-slate-50 font-medium"
-                />
-              </div>
+              <!-- Control Number (Structured MSUN-[ORG]-DAD-[NUM]-[YEAR]-REV[REV]) -->
+              <ControlNumberField
+                v-model="form.controlNumber"
+                doc-type="DAD"
+                :org-code="resolveControlNumberOrg(activity)"
+                :year-code="resolveControlNumberYear(activity)"
+                :disabled="isFormReadOnly"
+              />
 
               <!-- Office Code -->
               <div>

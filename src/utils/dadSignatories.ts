@@ -1,6 +1,7 @@
 import { Activity, ActivityDesignForm, StudentOrganization, UserAccount } from '../types';
 import { ORGANIZATIONS, INITIAL_USER_ACCOUNTS, isOrgMatch, isCollegeOrg } from '../data/initialData';
 import { cleanPersonName, formatPosition } from './accomplishmentSignatories';
+import { resolveControlNumberOrg, resolveControlNumberYear } from './controlNumber';
 
 export interface DadSignatoryDetails {
   name: string;
@@ -441,27 +442,16 @@ export function getDadControlNo(
     }
   }
 
-  const orgAcronym = activity ? resolveDadOrgAcronym(activity) : 'SSC';
+  const orgCode = resolveControlNumberOrg(activity);
 
   // Extract year from fiscalYear, startDate, dateImplementation, or current year
-  let year = '';
-  if (activity?.fiscalYear) {
-    const yMatch = activity.fiscalYear.match(/\b(20\d\d)\b/);
-    if (yMatch) year = yMatch[1];
-  }
-  if (!year && activity?.startDate) {
-    const yMatch = activity.startDate.match(/\b(20\d\d)\b/);
-    if (yMatch) year = yMatch[1];
-  }
-  if (!year && form?.dateImplementation) {
+  let year = resolveControlNumberYear(activity);
+  if (!activity?.fiscalYear && !activity?.startDate && form?.dateImplementation) {
     const yMatch = form.dateImplementation.match(/\b(20\d\d)\b/);
     if (yMatch) year = yMatch[1];
   }
-  if (!year) {
-    year = String(new Date().getFullYear());
-  }
 
-  return `MSUN-${orgAcronym}-DAD-_____-${year}-REV___`;
+  return `MSUN-${orgCode}-DAD-_____-${year}-REV___`;
 }
 
 /**
