@@ -476,12 +476,14 @@ const handleApplyCrop = async () => {
       throw new Error('Could not generate uploaded avatar URL.');
     }
 
-    if (previousFileId && extractAvatarFileId(finalAvatarUrl) !== previousFileId) {
-      deleteStoredFile(previousFileId);
-    }
-
     avatarPreview.value = finalAvatarUrl;
     emit('updateProfile', { avatar: finalAvatarUrl });
+
+    if (previousFileId && extractAvatarFileId(finalAvatarUrl) !== previousFileId) {
+      setTimeout(() => {
+        deleteStoredFile(previousFileId);
+      }, 1500);
+    }
   } catch (err: any) {
     setUploadBanner(err?.message || 'Failed to upload profile photo. Please try again.', 'error');
   } finally {

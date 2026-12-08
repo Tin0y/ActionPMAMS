@@ -186,8 +186,8 @@ const financialAllocations = computed(() => {
     const allocated = orgActs.reduce((sum, a) => sum + (a.allocatedBudget ?? a.designForm?.proposedBudget ?? a.budget ?? 0), 0);
     const disbursed = orgActs.reduce((sum, a) => {
       if (!isActivityCompleted(a)) return sum;
-      if (a.accomplishmentForm?.actualBudget !== undefined && a.accomplishmentForm.actualBudget > 0) {
-        return sum + a.accomplishmentForm.actualBudget;
+      if (a.accomplishmentForm?.actualBudget !== undefined && a.accomplishmentForm?.actualBudget !== null && Number(a.accomplishmentForm.actualBudget) >= 0) {
+        return sum + Number(a.accomplishmentForm.actualBudget);
       }
       return sum + (a.accomplishmentForm?.proposedBudget ?? a.budget ?? 0);
     }, 0);
@@ -309,8 +309,8 @@ const hasAcrptBudget = (act: Activity): boolean => {
 
 const getAcrptBudget = (act: Activity): number => {
   if (!isActivityCompleted(act)) return 0;
-  if (act.accomplishmentForm?.actualBudget !== undefined && act.accomplishmentForm.actualBudget > 0) {
-    return act.accomplishmentForm.actualBudget;
+  if (act.accomplishmentForm?.actualBudget !== undefined && act.accomplishmentForm?.actualBudget !== null && Number(act.accomplishmentForm.actualBudget) >= 0) {
+    return Number(act.accomplishmentForm.actualBudget);
   }
   if (act.accomplishmentForm?.proposedBudget !== undefined) {
     return act.accomplishmentForm.proposedBudget;

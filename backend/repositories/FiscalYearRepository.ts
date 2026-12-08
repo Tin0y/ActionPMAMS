@@ -13,9 +13,11 @@ export class FiscalYearRepository {
 
   constructor() {
     this.seedDefaults();
-    this.loadFromDatabase().catch(err => {
-      console.warn('[FiscalYearRepository] Failed initial DB load, using defaults:', err.message);
-    });
+    if (!process.env.VERCEL) {
+      this.loadFromDatabase().catch(err => {
+        console.warn('[FiscalYearRepository] Failed initial DB load, using defaults:', err.message);
+      });
+    }
   }
 
   private seedDefaults() {

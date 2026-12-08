@@ -857,7 +857,9 @@ const handleSaveOrg = async () => {
   const cleanedMembers = normalizeMembersForSave(managingOrg.value.membersList || []);
   const cleanedAttachments = managingOrg.value.attachments || [];
 
-  const target = organizationsList.value.find(o => o.id === managingOrg.value?.id);
+  const targetIdx = organizationsList.value.findIndex(o => o.id === managingOrg.value?.id);
+  const target = targetIdx !== -1 ? organizationsList.value[targetIdx] : undefined;
+  const previousSnapshot = target ? JSON.parse(JSON.stringify(target)) as StudentOrganization : null;
   if (target) {
     target.name = managingOrg.value.name;
     target.type = managingOrg.value.type;
@@ -883,7 +885,6 @@ const handleSaveOrg = async () => {
     }
   }
   const currentEditing = managingOrg.value;
-  persistOrganizations();
   if (target) {
     managingOrg.value = null;
     try {
@@ -896,11 +897,16 @@ const handleSaveOrg = async () => {
         },
         async () => {
           await saveOrganizationToDb(target);
+          persistOrganizations();
           await syncOptionsWithBackend();
           await nextTick();
         }
       );
     } catch (err: any) {
+      if (previousSnapshot && targetIdx !== -1) {
+        organizationsList.value[targetIdx] = previousSnapshot;
+        persistOrganizations();
+      }
       managingOrg.value = currentEditing;
       emit('showToast', 'Database Save Error', err?.message || 'Failed to save organization updates to PostgreSQL.', 'warning');
       return;
@@ -1220,8 +1226,13 @@ const handleCreateFileUpload = async (event: Event) => {
   const files = target.files;
   if (!files || files.length === 0) return;
 
-  const tempOrgId = (createOrgForm.value.acronym || 'NEW_ORG').trim().toUpperCase();
-  const count = await readAttachmentFiles(files, 'att-c', createOrgForm.value.attachments, tempOrgId);
+  const cleanAcronym = (createOrgForm.value.acronym || '').trim().toUpperCase();
+  if (!cleanAcronym) {
+    emit('showToast', 'Acronym Required First', 'Please enter the Organization Acronym before uploading accreditation attachments.', 'warning');
+    target.value = '';
+    return;
+  }
+  const count = await readAttachmentFiles(files, 'att-c', createOrgForm.value.attachments, cleanAcronym);
   if (count > 0) {
     emit('showToast', 'Files Uploaded', `Uploaded ${count} document${count > 1 ? 's' : ''} to storage.`, 'success');
   }

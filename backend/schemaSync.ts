@@ -76,6 +76,7 @@ export async function initPostgresDatabase(): Promise<void> {
     ALTER TABLE apmams.organizations ADD COLUMN IF NOT EXISTS president varchar(100);
     ALTER TABLE apmams.organizations ADD COLUMN IF NOT EXISTS email varchar(150);
     ALTER TABLE apmams.organizations ADD COLUMN IF NOT EXISTS registered_number varchar(100);
+    ALTER TABLE apmams.organizations ADD COLUMN IF NOT EXISTS logo_url text;
     ALTER TABLE apmams.organizations ADD COLUMN IF NOT EXISTS sub_orgs jsonb DEFAULT '[]'::jsonb;
     ALTER TABLE apmams.organizations ADD COLUMN IF NOT EXISTS nature varchar(255);
     ALTER TABLE apmams.organizations ADD COLUMN IF NOT EXISTS status varchar(50) DEFAULT 'Active';

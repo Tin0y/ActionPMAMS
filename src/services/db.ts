@@ -525,21 +525,27 @@ export async function initializeDatabaseCollections(): Promise<void> {
     writeLS(LS_FISCAL_YEARS, cleanFys);
   }
 
-  // Synchronize live records from PostgreSQL backend API
-  await syncFromBackendApi();
-
+  // Do NOT eagerly hit protected /api endpoints before session check (prevents landing-page 401 storm
+  // and ensures Admin syncFromBackendApi(true) isn't coalesced with an unauthenticated sync).
   dbStatus.value = 'connected';
   lastSyncTime.value = new Date();
 }
 
 let inflightBackendSync: Promise<void> | null = null;
+let inflightBackendSyncIncludedAdmin = false;
 
 /**
  * Sync live data from PostgreSQL backend API into localStorage cache
  */
 export async function syncFromBackendApi(isAdmin = false): Promise<void> {
-  if (inflightBackendSync) return inflightBackendSync;
+  if (inflightBackendSync) {
+    if (!isAdmin || inflightBackendSyncIncludedAdmin) {
+      return inflightBackendSync;
+    }
+    await inflightBackendSync;
+  }
 
+  inflightBackendSyncIncludedAdmin = isAdmin;
   inflightBackendSync = (async () => {
     try {
       const fetchInit: RequestInit = { credentials: 'include', cache: 'no-store' };
@@ -647,6 +653,7 @@ export async function syncFromBackendApi(isAdmin = false): Promise<void> {
       console.warn('[DB] Backend API sync note (using local fallback cache):', err);
     } finally {
       inflightBackendSync = null;
+      inflightBackendSyncIncludedAdmin = false;
     }
   })();
 

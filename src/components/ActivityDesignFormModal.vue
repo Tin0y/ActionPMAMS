@@ -9,7 +9,7 @@ import {
   VenueRequirementItem, 
   FacilityRequirementItem,
   UserAccount,
-  Organization
+  StudentOrganization
 } from '../types';
 import { getOptionLabelsByCategory } from '../services/optionsService';
 import { confirmDiscardIfDirty, takeFormSnapshot } from '../services/unsavedGuard';
@@ -106,9 +106,10 @@ const isDeferredForRevision = computed(() => {
   const act = props.activity;
   if (!act || act.accomplishmentForm?.isCompleted) return false;
   return (
-    act.workflowStatus === 'DEFERRED' ||
-    act.approvalStatus === 'Deferred' ||
-    act.status === 'Deferred'
+    String(act.workflowStatus || '').toUpperCase() === 'DEFERRED' ||
+    String(act.approvalStatus || '').toLowerCase() === 'deferred' ||
+    String(act.status || '').toUpperCase().includes('DEFERRED') ||
+    String(act.approvalStage || '').toUpperCase().includes('DEFERRED')
   );
 });
 const isSubmittedLocked = computed(() =>
@@ -196,7 +197,7 @@ const form = ref<ActivityDesignForm>({
   isCompleted: false
 });
 
-const liveOrganizations = ref<Organization[]>(ORGANIZATIONS);
+const liveOrganizations = ref<StudentOrganization[]>(ORGANIZATIONS);
 const unsubOrgs: Unsubscribe = subscribeToOrganizations((orgs) => {
   if (Array.isArray(orgs) && orgs.length > 0) {
     liveOrganizations.value = orgs;
@@ -349,7 +350,14 @@ const applyDbDadData = (act: Activity) => {
         personInCharge: resolvedSig.name || `${act.orgId || 'Organization'} Officers`
       }];
   const initialVenueRows = existing?.venueRows?.length
-    ? existing.venueRows.map(v => ({ ...v, signatureStatus: v.signatureStatus || '' }))
+    ? existing.venueRows.map((v: any) => ({
+        ...v,
+        venue: v?.venue || v?.venueName || '',
+        specifiedDate: v?.specifiedDate || v?.dateNeeded || '',
+        duration: v?.duration || v?.timeNeeded || '',
+        remarks: v?.remarks || '',
+        signatureStatus: v?.signatureStatus || ''
+      }))
     : (resolvedVenue
         ? [{
             venue: resolvedVenue,
@@ -394,7 +402,19 @@ const applyDbDadData = (act: Activity) => {
       : [],
     participantsText: existing?.participantsText || (
       existing?.participants?.length
-        ? existing.participants.map(p => (typeof p === 'string' ? p : (p.name ? `${p.name} (${p.position})` : ''))).filter(Boolean).join(', ')
+        ? existing.participants
+            .map((p: any) => {
+              if (typeof p === 'string') return p;
+              if (p?.name) return p.position ? `${p.name} (${p.position})` : p.name;
+              if (p?.category) {
+                const countPart = p.count !== undefined && p.count !== null ? `: ${p.count}` : '';
+                const notesPart = p.notes ? ` — ${p.notes}` : '';
+                return `${p.category}${countPart}${notesPart}`;
+              }
+              return '';
+            })
+            .filter(Boolean)
+            .join('\n')
         : (act.targetParticipants && Number(act.targetParticipants) > 0
             ? `${act.targetParticipants} Target Participants (${act.orgId || 'Organization'})`
             : '')
@@ -407,7 +427,14 @@ const applyDbDadData = (act: Activity) => {
     venueRows: initialVenueRows,
 
     campusFacilities: existing?.campusFacilities?.length 
-      ? existing.campusFacilities.map(f => ({ ...f, signatureStatus: f.signatureStatus || '' }))
+      ? existing.campusFacilities.map((f: any) => ({
+          ...f,
+          quantity: f?.quantity ?? 1,
+          description: f?.description || f?.item || '',
+          duration: f?.duration || f?.timeNeeded || '',
+          remarks: f?.remarks || '',
+          signatureStatus: f?.signatureStatus || ''
+        }))
       : [],
 
     sdgsAchieved: existing?.sdgsAchieved?.length 

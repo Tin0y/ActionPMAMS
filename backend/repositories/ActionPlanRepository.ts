@@ -8,9 +8,11 @@ export class ActionPlanRepository {
 
   constructor() {
     this.seedDefaults();
-    this.loadFromDatabase().catch(err => {
-      console.warn('[ActionPlanRepository] Failed initial DB load, using defaults:', err.message);
-    });
+    if (!process.env.VERCEL) {
+      this.loadFromDatabase().catch(err => {
+        console.warn('[ActionPlanRepository] Failed initial DB load, using defaults:', err.message);
+      });
+    }
   }
 
   private seedDefaults() {
@@ -41,9 +43,10 @@ export class ActionPlanRepository {
       `);
 
       if (rows && rows.length > 0) {
+        const freshFolders = new Map<string, ActionPlanFolder>();
         for (const row of rows) {
           const existing = this.folders.get(row.id) || {} as ActionPlanFolder;
-          this.folders.set(row.id, {
+          freshFolders.set(row.id, {
             ...existing,
             ...row,
             id: row.id || existing.id,
@@ -61,6 +64,7 @@ export class ActionPlanRepository {
             description: row.description || existing.description
           });
         }
+        this.folders = freshFolders;
         this.isLoaded = true;
         console.log(`[ActionPlanRepository] Loaded ${rows.length} action plan folders from PostgreSQL.`);
       }

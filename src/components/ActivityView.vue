@@ -139,10 +139,21 @@ watch(
   }
 );
 
-// Detect user's own organization. In Activity Management, student orgs can ONLY see their own activities.
+// Detect user's own organization. In Activity Management, student orgs/advisers/deans see their org's activities,
+// while institutional reviewers (Admin, OSD, OVCSAS) can browse and filter across all student organizations.
 const userOrg = computed<OrgId | null>(() => {
-  if (props.currentUser?.orgId && props.currentUser.orgId !== 'ADMIN' && props.currentUser.orgId !== 'COLLEGE') {
-    return props.currentUser.orgId as OrgId;
+  const activeRole = (props.currentUser?.activeRole || props.currentUser?.role || '').toUpperCase();
+  if (
+    activeRole === 'ROLE_ADMIN' ||
+    activeRole === 'SYSTEM ADMINISTRATOR' ||
+    activeRole === 'ROLE_OSD' ||
+    activeRole === 'ROLE_OVCSAS'
+  ) {
+    return null;
+  }
+  const rawOrg = (props.currentUser?.orgId || '').trim().toUpperCase();
+  if (rawOrg && !['ADMIN', 'COLLEGE', 'OSD', 'OVCSAS', 'OC', 'ALL'].includes(rawOrg)) {
+    return props.currentUser!.orgId as OrgId;
   }
   return null;
 });

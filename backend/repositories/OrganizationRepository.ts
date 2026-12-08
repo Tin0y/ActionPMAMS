@@ -8,9 +8,11 @@ export class OrganizationRepository {
 
   constructor() {
     this.seedDefaults();
-    this.loadFromDatabase().catch(err => {
-      console.warn('[OrganizationRepository] Failed initial DB load, using defaults:', err.message);
-    });
+    if (!process.env.VERCEL) {
+      this.loadFromDatabase().catch(err => {
+        console.warn('[OrganizationRepository] Failed initial DB load, using defaults:', err.message);
+      });
+    }
   }
 
   private seedDefaults() {
@@ -49,6 +51,7 @@ export class OrganizationRepository {
       `);
 
       if (rows && rows.length > 0) {
+        const freshOrgs = new Map<string, StudentOrganization>();
         for (const row of rows) {
           const existing = this.orgs.get(row.id) || this.orgs.get(row.acronym) || {} as StudentOrganization;
           const hasDbMembers = Array.isArray(row.membersList);
@@ -72,7 +75,7 @@ export class OrganizationRepository {
                   : 'COLLEGE');
           const currentYear = new Date().getFullYear();
 
-          this.orgs.set(row.id, {
+          freshOrgs.set(row.id, {
             ...existing,
             ...row,
             id: row.id || existing.id,
@@ -100,6 +103,7 @@ export class OrganizationRepository {
             attachments
           });
         }
+        this.orgs = freshOrgs;
         this.isLoaded = true;
         syncGlobalOrganizationsList(this.findAll());
         console.log(`[OrganizationRepository] Loaded ${rows.length} organizations from PostgreSQL.`);

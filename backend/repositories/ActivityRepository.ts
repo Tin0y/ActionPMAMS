@@ -146,6 +146,7 @@ export class ActivityRepository {
 
       if (rows && rows.length > 0) {
         let normalizedCount = 0;
+        const freshMap = new Map<string, Activity>();
         for (const row of rows) {
           const existing = this.activities.get(row.id) || ({} as Activity);
           const isHistoricalSeedWithDad =
@@ -205,19 +206,21 @@ export class ActivityRepository {
             ),
             strategicObjectives: row.strategicObjectives || existing.strategicObjectives,
             expectedOutput: row.expectedOutput || row.targetOutputs || existing.expectedOutput,
+            kpiOutcome: row.keyPerformanceIndicators || existing.kpiOutcome,
             fundSource: row.fundSource || existing.fundSource,
             lineItemBudget: row.lineItemBudget || existing.lineItemBudget,
             budgetLineItems: row.budgetLineItems || existing.budgetLineItems || [],
             approvalStatus: row.approvalStatus || existing.approvalStatus || (row.status as any),
             approvalStageIndex: row.approvalStageIndex || existing.approvalStageIndex || 1,
-            currentApproverRole: row.currentApproverRole || existing.currentApproverRole,
+            currentApproverRole: row.currentApproverRole ?? undefined,
             approvalDecisions: row.approvalDecisions || existing.approvalDecisions || [],
-            rejectionRemarks: row.rejectionRemarks || existing.rejectionRemarks,
-            rejectedBy: row.rejectedBy || existing.rejectedBy,
-            rejectedAt: row.rejectedAt || existing.rejectedAt,
-            deferredRemarks: row.deferredRemarks || existing.deferredRemarks,
+            rejectionRemarks: row.rejectionRemarks ?? undefined,
+            rejectedBy: row.rejectedBy ?? undefined,
+            rejectedAt: row.rejectedAt ?? undefined,
+            deferredRemarks: row.deferredRemarks ?? undefined,
+            deferReason: row.deferredRemarks ?? undefined,
             actionPlanStatus: row.actionPlanStatus || existing.actionPlanStatus,
-            actionPlanDecision: row.actionPlanDecision || existing.actionPlanDecision,
+            actionPlanDecision: row.actionPlanDecision ?? undefined,
             version: row.version || existing.version || 1
           };
 
@@ -300,11 +303,12 @@ export class ActivityRepository {
             normalizedCount++;
           }
 
-          this.activities.set(merged.id, merged);
+          freshMap.set(merged.id, merged);
           if (needsDbSync) {
             await this.save(merged);
           }
         }
+        this.activities = freshMap;
         this.isLoaded = true;
         console.log(`[ActivityRepository] Loaded ${rows.length} activities from PostgreSQL (${normalizedCount} normalized to Stage 1 Draft without DAD).`);
       }

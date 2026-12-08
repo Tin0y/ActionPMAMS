@@ -24,15 +24,32 @@ let inflightLoad: Promise<void> | null = null;
 const SERVERLESS_REFRESH_TTL_MS = 3000;
 
 export async function loadAllRepositoriesFromDatabase(): Promise<void> {
-  await Promise.all([
-    organizationRepository.loadFromDatabase(),
-    userRepository.loadFromDatabase(),
-    actionPlanRepository.loadFromDatabase(),
-    activityRepository.loadFromDatabase(),
-    fiscalYearRepository.loadFromDatabase(),
-    templateRepository.loadFromDatabase(),
-    optionRepository.loadFromDatabase()
-  ]);
+  if (process.env.VERCEL) {
+    // Keep concurrency <= 2 on Vercel serverless to stay cleanly within PGPOOL_MAX=2
+    await Promise.all([
+      organizationRepository.loadFromDatabase(),
+      userRepository.loadFromDatabase()
+    ]);
+    await Promise.all([
+      actionPlanRepository.loadFromDatabase(),
+      activityRepository.loadFromDatabase()
+    ]);
+    await Promise.all([
+      fiscalYearRepository.loadFromDatabase(),
+      templateRepository.loadFromDatabase()
+    ]);
+    await optionRepository.loadFromDatabase();
+  } else {
+    await Promise.all([
+      organizationRepository.loadFromDatabase(),
+      userRepository.loadFromDatabase(),
+      actionPlanRepository.loadFromDatabase(),
+      activityRepository.loadFromDatabase(),
+      fiscalYearRepository.loadFromDatabase(),
+      templateRepository.loadFromDatabase(),
+      optionRepository.loadFromDatabase()
+    ]);
+  }
   hasLoadedOnce = true;
   lastLoadedAtMs = Date.now();
 }
@@ -124,7 +141,16 @@ export function createApiApp(options?: { enableServerlessHydration?: boolean }):
   if (options?.enableServerlessHydration) {
     app.use('/api', async (req, res, next) => {
       try {
-        const isMutating = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method.toUpperCase());
+        const path = req.path || '';
+        // Routes that talk directly to Postgres (auth/files/notifications/health) do not need full 7-table forced refresh
+        const isDirectDbRoute =
+          path.startsWith('/auth') ||
+          path.startsWith('/files') ||
+          path.startsWith('/notifications') ||
+          path === '/health';
+        const isMutating =
+          !isDirectDbRoute &&
+          ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method.toUpperCase());
         await ensureBackendReady({ runSchemaSync: false, forceRefresh: isMutating });
         next();
       } catch (err: any) {

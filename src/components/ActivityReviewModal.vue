@@ -585,7 +585,7 @@ const canOrgResubmit = computed(() => {
       <div class="px-6 py-4 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
         <!-- Left: Permission feedback or guidance -->
         <div class="text-xs text-slate-500">
-          <template v-if="isActionPlanItem || isOrgOwner">
+          <template v-if="isOrgOwner && isActionPlanItem && !activity.designForm?.isCompleted">
             <div v-if="displayApprovalStatus === 'Fully Approved'" class="flex items-center gap-1.5 text-emerald-700 font-bold">
               <CheckCircle2 class="w-4 h-4 text-emerald-600 shrink-0" />
               <span>Activity is approved for the {{ activity.orgId }} Action Plan.</span>
@@ -597,6 +597,11 @@ const canOrgResubmit = computed(() => {
             <div v-else class="flex items-center gap-1.5 text-slate-600 font-medium">
               <Info class="w-4 h-4 text-blue-600 shrink-0" />
               <span>Select official status: either Approve or Reject for this Action Plan activity.</span>
+            </div>
+          </template>
+          <template v-else-if="!currentUser">
+            <div class="text-slate-500 font-medium">
+              Read-only inspection view — current stage: <strong>{{ currentStageStep?.title || activity.approvalStage || 'Draft' }}</strong>
             </div>
           </template>
           <template v-else>
@@ -615,9 +620,9 @@ const canOrgResubmit = computed(() => {
         </div>
 
         <!-- Right: Action Buttons -->
-        <div class="flex flex-wrap items-center gap-2">
-          <!-- Org direct actions for Action Plan items -->
-          <template v-if="isActionPlanItem || isOrgOwner">
+        <div v-if="currentUser" class="flex flex-wrap items-center gap-2">
+          <!-- Org direct actions for pre-DAD Action Plan items ONLY -->
+          <template v-if="isOrgOwner && isActionPlanItem && !activity.designForm?.isCompleted">
             <!-- Reset to Draft (only when rejected; approved items are locked) -->
             <button
               v-if="displayApprovalStatus !== 'Draft' && displayApprovalStatus !== 'Fully Approved'"

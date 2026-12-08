@@ -163,7 +163,19 @@ export async function generateDadDocxBlob(
 
   const participantsText = form.participantsText || (
     form.participants?.length
-      ? form.participants.map(p => (typeof p === 'string' ? p : `${p.name} (${p.position})`)).join(', ')
+      ? form.participants
+          .map((p: any) => {
+            if (typeof p === 'string') return p;
+            if (p?.name) return p.position ? `${p.name} (${p.position})` : p.name;
+            if (p?.category) {
+              const countPart = p.count !== undefined && p.count !== null ? `: ${p.count}` : '';
+              const notesPart = p.notes ? ` — ${p.notes}` : '';
+              return `• ${p.category}${countPart}${notesPart}`;
+            }
+            return '';
+          })
+          .filter(Boolean)
+          .join('\n')
       : (hasActiveDadForm
         ? 'None specified'
         : (isWelcomingSample
@@ -235,7 +247,15 @@ export async function generateDadDocxBlob(
         }
       ];
     }
-    if (form.venueRows?.length) return form.venueRows;
+    if (form.venueRows?.length) {
+      return form.venueRows.map((v: any) => ({
+        venue: v?.venue || v?.venueName || '—',
+        specifiedDate: v?.specifiedDate || v?.dateNeeded || '—',
+        duration: v?.duration || v?.timeNeeded || '—',
+        remarks: v?.remarks || '',
+        signatureStatus: v?.signatureStatus || ''
+      }));
+    }
     if (hasActiveDadForm) {
       return [
         {
@@ -280,7 +300,15 @@ export async function generateDadDocxBlob(
         }
       ];
     }
-    if (form.campusFacilities?.length) return form.campusFacilities;
+    if (form.campusFacilities?.length) {
+      return form.campusFacilities.map((f: any) => ({
+        quantity: f?.quantity ?? '—',
+        description: f?.description || f?.item || '—',
+        duration: f?.duration || f?.timeNeeded || 'Event duration',
+        remarks: f?.remarks || '',
+        signatureStatus: f?.signatureStatus || ''
+      }));
+    }
     if (isWelcomingSample) {
       return [
         { quantity: 4, description: 'Long Tables', duration: '7:00AM – Onwards\n(August 5 – 15, 2025)', remarks: 'To be used at the side of the oval for college booths.', signatureStatus: '' },

@@ -3,10 +3,11 @@ import { emailService, EmailDispatchOptions } from '../services/EmailService';
 import { query, sqlText } from '../database';
 import {
   AuthenticatedRequest,
+  isAdminRole,
   requireAdmin,
   requireAuth
 } from '../services/AuthService';
-import { rejectImpersonationAttempt } from '../services/AuthorizationService';
+import { getActiveSessionRole, rejectImpersonationAttempt } from '../services/AuthorizationService';
 import {
   CreateNotificationInput,
   notificationRepository,
@@ -768,10 +769,20 @@ notificationController.delete('/:id', async (req: AuthenticatedRequest, res: Res
   try {
     const all = await notificationRepository.listRecent(250);
     const target = all.find((n) => n.id === req.params.id);
-    if (target && !isNotificationVisibleToUser(target, user)) {
+    if (!target) {
+      return res.status(404).json({ success: false, message: 'Notification not found.' });
+    }
+    if (!isNotificationVisibleToUser(target, user)) {
       return res.status(403).json({ success: false, message: 'Forbidden: Notification belongs to another user.' });
     }
-    await notificationRepository.deleteById(req.params.id);
+    const callerRole = getActiveSessionRole(user);
+    const isPersonal = Boolean(target.userId && target.userId === user.id);
+    if (isAdminRole(callerRole) || isPersonal) {
+      await notificationRepository.deleteById(req.params.id);
+    } else {
+      // Shared role/org notification: mark read for this user rather than hard-deleting for other recipients
+      await notificationRepository.markRead(req.params.id, user.id);
+    }
     return res.status(200).json({ success: true });
   } catch (error: any) {
     console.error('[NotificationController] Delete error:', error);

@@ -1,5 +1,5 @@
 import { Activity, AppNotification, SentEmail, UserAccount, formatUserRole } from '../types';
-import { INITIAL_USER_ACCOUNTS } from '../data/initialData';
+import { INITIAL_USER_ACCOUNTS, isCollegeOrg as isCollegeOrgHelper } from '../data/initialData';
 import { isSameOrg, resolveTaggedOrgId } from '../utils/organizationUtils';
 
 const LS_NOTIFICATIONS_KEY = 'msun_user_notifications';
@@ -404,7 +404,7 @@ class NotificationService {
       `Stage: ${email.stageName || 'N/A'}`,
       `Approver: ${email.approverName || 'N/A'} (${email.approverRole || ''})`,
       email.remarks ? `Remarks: "${email.remarks}"` : '',
-      `Access Portal: http://localhost:3000`
+      `Access Portal: ${typeof window !== 'undefined' ? window.location.origin : 'https://action-pmams.vercel.app'}`
     ].filter(Boolean).join('\n\n');
 
     const params = new URLSearchParams({
@@ -621,11 +621,12 @@ class NotificationService {
     const all = this.readStorage<SentEmail>(LS_EMAILS_KEY, SEED_EMAILS);
     if (!currentUser) return all;
 
-    const isAdmin = currentUser.role === 'ROLE_ADMIN' || currentUser.role === 'System Administrator';
+    const activeRole = currentUser.activeRole || currentUser.role || '';
+    const isAdmin = activeRole === 'ROLE_ADMIN' || activeRole === 'System Administrator';
     if (isAdmin) return all;
 
     const userEmail = (currentUser.email || '').toLowerCase().trim();
-    const role = currentUser.activeRole || currentUser.role || '';
+    const role = activeRole;
     const isOrgUser = role === 'ROLE_ORGANIZATION' || role.includes('ORGANIZATION');
     const orgEmail = currentUser.orgId ? `${currentUser.orgId.toLowerCase().trim()}.org@msunaawan.edu.ph` : '';
 
@@ -662,14 +663,14 @@ class NotificationService {
 
     // 1. Resolve first-line approver (Adviser)
     const orgAdviser = liveAccounts.find(
-      (u) => u.orgId?.toUpperCase() === activity.orgId.toUpperCase() && (u.role === 'ROLE_ADVISER' || u.role.includes('Adviser'))
+      (u) => isSameOrg(u.orgId, activity.orgId) && (u.role === 'ROLE_ADVISER' || u.role.includes('Adviser'))
     );
     const approverName = orgAdviser?.name || `${activity.orgId} Faculty Adviser`;
     const approverEmail = orgAdviser?.email || `${activity.orgId.toLowerCase()}.adviser@msunaawan.edu.ph`;
 
     // 2. Resolve organization recipient
     const orgOfficer = liveAccounts.find(
-      (u) => u.orgId?.toUpperCase() === activity.orgId.toUpperCase() && u.role === 'ROLE_ORGANIZATION'
+      (u) => isSameOrg(u.orgId, activity.orgId) && u.role === 'ROLE_ORGANIZATION'
     );
     const orgEmail = submitter.email || orgOfficer?.email || `${activity.orgId.toLowerCase()}.org@msunaawan.edu.ph`;
 
@@ -775,7 +776,7 @@ class NotificationService {
     const isCollegeOrg = Boolean(
       activity.collegeId ||
       activity.organizationType === 'COLLEGE' ||
-      ['CBIT', 'CELS', 'CESS', 'CMFS'].includes(activity.orgId?.toUpperCase())
+      isCollegeOrgHelper(activity.orgId)
     );
 
     const accounts = this.getLiveUserAccounts();
@@ -785,7 +786,7 @@ class NotificationService {
       if (stageId === 1 || stageId === 6) {
         // Stage 1: DAD, Stage 6: Accomplishment Report Submission -> Org Officer
         const u = accounts.find(
-          (a) => a.orgId?.toUpperCase() === activity.orgId?.toUpperCase() && (a.role === 'ROLE_ORGANIZATION' || a.roles?.includes('ROLE_ORGANIZATION'))
+          (a) => isSameOrg(a.orgId, activity.orgId) && (a.role === 'ROLE_ORGANIZATION' || a.roles?.includes('ROLE_ORGANIZATION'))
         );
         return u
           ? {
@@ -798,7 +799,7 @@ class NotificationService {
       if (stageId === 2 || stageId === 7) {
         // Stage 2: Adviser Review, Stage 7: Adviser Accomplishment Review -> Assigned Adviser
         const u = accounts.find(
-          (a) => a.orgId?.toUpperCase() === activity.orgId?.toUpperCase() && (a.role === 'ROLE_ADVISER' || a.roles?.includes('ROLE_ADVISER'))
+          (a) => isSameOrg(a.orgId, activity.orgId) && (a.role === 'ROLE_ADVISER' || a.roles?.includes('ROLE_ADVISER'))
         );
         return u
           ? {
@@ -813,7 +814,7 @@ class NotificationService {
         const college = activity.collegeId || activity.orgId;
         const u = accounts.find(
           (a) =>
-            (a.collegeId?.toUpperCase() === college?.toUpperCase() || a.orgId?.toUpperCase() === college?.toUpperCase()) &&
+            (isSameOrg(a.collegeId, college) || isSameOrg(a.orgId, college)) &&
             (a.role === 'ROLE_DEAN' || a.roles?.includes('ROLE_DEAN'))
         );
         return u
@@ -915,7 +916,7 @@ class NotificationService {
 
     // 1. Find destination email for the activity's organization
     const orgUser = this.getLiveUserAccounts().find(
-      (u) => u.orgId?.toUpperCase() === activity.orgId.toUpperCase() && u.role === 'ROLE_ORGANIZATION'
+      (u) => isSameOrg(u.orgId, activity.orgId) && u.role === 'ROLE_ORGANIZATION'
     );
     const orgEmail = orgUser?.email || `${activity.orgId.toLowerCase()}.org@msunaawan.edu.ph`;
     const orgName = orgUser?.name || `${activity.orgId} Leadership / ${activity.proposedBy}`;
@@ -1099,11 +1100,11 @@ class NotificationService {
     const isCol = Boolean(
       activity.collegeId ||
       activity.organizationType === 'COLLEGE' ||
-      ['CBIT', 'CELS', 'CESS', 'CMFS'].includes(activity.orgId?.toUpperCase())
+      isCollegeOrgHelper(activity.orgId)
     );
 
     const orgAdviser = this.getLiveUserAccounts().find(
-      (u) => u.orgId?.toUpperCase() === activity.orgId.toUpperCase() && (u.role === 'ROLE_ADVISER' || u.roles?.includes('ROLE_ADVISER'))
+      (u) => isSameOrg(u.orgId, activity.orgId) && (u.role === 'ROLE_ADVISER' || u.roles?.includes('ROLE_ADVISER'))
     );
     const approverName = orgAdviser?.name || `${activity.orgId} Faculty Adviser`;
     const approverEmail = orgAdviser?.email || `${activity.orgId.toLowerCase()}.adviser@msunaawan.edu.ph`;
@@ -1210,7 +1211,7 @@ class NotificationService {
     const { activity, actor, reason, stageId } = params;
 
     const orgUser = this.getLiveUserAccounts().find(
-      (u) => u.orgId?.toUpperCase() === activity.orgId.toUpperCase() && u.role === 'ROLE_ORGANIZATION'
+      (u) => isSameOrg(u.orgId, activity.orgId) && u.role === 'ROLE_ORGANIZATION'
     );
     const toEmail = orgUser?.email || `${activity.orgId.toLowerCase()}.org@msunaawan.edu.ph`;
     const toName = orgUser?.name || `${activity.orgId} Leadership / ${activity.proposedBy}`;

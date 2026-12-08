@@ -237,8 +237,23 @@ const activityToRow = (act: Activity): EditorRow => {
       ? 'Fully Approved'
       : (act.approvalStatus === 'Deferred' || act.status === 'DEFERRED' ? 'Deferred' : 'Draft');
 
-  const resolvedMonth = act.timeframeMonth || 'January';
-  const resolvedWeek = act.timeframeWeek || '1st Week';
+  const deriveMonthFromDate = (dateStr?: string): string => {
+    if (!dateStr) return '';
+    const d = new Date(`${extractIsoDate(dateStr)}T00:00:00`);
+    return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('en-US', { month: 'long' });
+  };
+  const deriveWeekFromDate = (dateStr?: string): string => {
+    if (!dateStr) return '';
+    const d = new Date(`${extractIsoDate(dateStr)}T00:00:00`);
+    if (Number.isNaN(d.getTime())) return '';
+    const day = d.getDate();
+    if (day <= 7) return '1st Week';
+    if (day <= 14) return '2nd Week';
+    if (day <= 21) return '3rd Week';
+    return '4th Week';
+  };
+  const resolvedMonth = act.timeframeMonth || deriveMonthFromDate(act.startDate) || 'January';
+  const resolvedWeek = act.timeframeWeek || deriveWeekFromDate(act.startDate) || '1st Week';
   const explicitSelected = Array.isArray(act.selectedDates) && act.selectedDates.length > 0
     ? act.selectedDates.map(d => extractIsoDate(d)).filter(Boolean).sort()
     : extractCalendarDaysFromWeekLabel(resolvedWeek, resolvedMonth, act.fiscalYear || props.fiscalYear);

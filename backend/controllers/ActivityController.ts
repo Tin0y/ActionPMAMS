@@ -165,11 +165,18 @@ activityController.post('/batch-save', requireAuth, async (req: AuthenticatedReq
 
     const caller = req.authUser!;
     const validatedList: Activity[] = [];
+    const preservedLockedList: Activity[] = [];
 
     for (const item of list) {
       const existing = item?.id ? activityRepository.findById(item.id) : undefined;
       const check = enforceGenericActivityWritePolicy(caller, item || {}, existing);
       if (!check.ok) {
+        // Action Plan Editor includes already-locked approved/rejected rows unchanged in batch saves;
+        // preserve them untouched instead of failing the entire batch save.
+        if (existing && check.code === 'LOCKED_ACTIVITY' && canModifyOrgActivity(caller, existing.orgId)) {
+          preservedLockedList.push(existing);
+          continue;
+        }
         return res.status(check.status).json({
           timestamp: new Date().toISOString(),
           status: check.status,
@@ -212,6 +219,7 @@ activityController.post('/batch-save', requireAuth, async (req: AuthenticatedReq
 
     const savedList =
       validatedList.length > 0 ? await activityRepository.batchSave(validatedList, caller.id) : [];
+    const combinedList = [...preservedLockedList, ...savedList];
     actionPlanRepository.loadFromDatabase().catch(() => {});
     recordAuditLog({
       actor: caller,
@@ -226,13 +234,13 @@ activityController.post('/batch-save', requireAuth, async (req: AuthenticatedReq
       ipAddress: req.ip
     });
 
-    const batchOrg = savedList[0]?.orgId || caller.orgId || 'Organization';
+    const batchOrg = combinedList[0]?.orgId || caller.orgId || 'Organization';
     void emitSystemNotificationWithEmail({
       type: 'SYSTEM',
       title: `Action Plan Updated (${batchOrg})`,
       message: `${caller.name} (${caller.activeRole || caller.role}) saved ${savedList.length} action plan ${savedList.length === 1 ? 'activity' : 'activities'}${deletableIds.length > 0 ? ` and removed ${deletableIds.length}` : ''} for ${batchOrg}.`,
-      activityId: savedList[0]?.id,
-      activityTitle: `${batchOrg} Action Plan (${savedList.length} ${savedList.length === 1 ? 'activity' : 'activities'})`,
+      activityId: combinedList[0]?.id,
+      activityTitle: `${batchOrg} Action Plan (${combinedList.length} ${combinedList.length === 1 ? 'activity' : 'activities'})`,
       stageName: 'Action Plan Editor',
       actorName: caller.name,
       actorRole: caller.activeRole || caller.role,
@@ -245,7 +253,7 @@ activityController.post('/batch-save', requireAuth, async (req: AuthenticatedReq
       status: 200,
       success: true,
       message: `Successfully saved ${savedList.length} activities.`,
-      data: savedList,
+      data: combinedList,
       deletedIds: deletableIds
     });
   } catch (err: any) {

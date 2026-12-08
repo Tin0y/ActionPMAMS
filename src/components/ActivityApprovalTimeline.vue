@@ -450,7 +450,7 @@ const getAccountForStage = (stageId: number): UserAccount | undefined => {
         </div>
 
         <button
-          v-if="isOrgUser || currentUser?.role === 'ROLE_ADMIN'"
+          v-if="isOrgUser"
           @click="openResubmitModal"
           class="inline-flex items-center gap-1.5 px-4 py-2 bg-rose-700 hover:bg-rose-800 text-white text-xs font-extrabold rounded-xl shadow-xs transition-all active:scale-95 cursor-pointer shrink-0"
         >
@@ -466,7 +466,7 @@ const getAccountForStage = (stageId: number): UserAccount | undefined => {
           <span v-if="activity.deferredAt">{{ new Date(activity.deferredAt).toLocaleString() }}</span>
         </div>
         <p class="font-medium text-rose-950 italic">
-          "{{ activity.deferReason || 'Deferred for revision of the proposed budget and supporting documents.' }}"
+          "{{ activity.deferReason || activity.deferredRemarks || 'Deferred for revision of the proposed budget and supporting documents.' }}"
         </p>
       </div>
     </div>

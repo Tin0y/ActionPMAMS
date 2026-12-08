@@ -61,6 +61,7 @@ import { buildDraftKey, loadLocalDraft } from '../utils/draftStorage';
 import {
   getDadControlNo,
   resolveDadPreparedBySignatory,
+  resolveDadSignatoryRows,
   resolveDadOrgAcronym,
   resolveDadPoeLine
 } from '../utils/dadSignatories';
@@ -146,19 +147,23 @@ const isOrgUser = computed(() => {
 
 const canEditDadForm = computed(() => {
   if (!props.activity || !isOrgUser.value) return false;
-  if (props.activity.designForm?.isCompleted) return false;
   if (props.activity.status === 'Rejected' || props.activity.approvalStatus === 'Rejected') return false;
+  const deferredForDadRevision =
+    isDeferred.value && !props.activity.accomplishmentForm?.isCompleted;
+  if (props.activity.designForm?.isCompleted && !deferredForDadRevision) return false;
   return true;
 });
 
-// Organization can ONLY fill accomplishment report once OVCSAS approves and before submission
+// Organization can fill accomplishment report once OVCSAS approves (or revise it when deferred for revision)
 const canFillAccomplishment = computed(() => {
   if (!props.activity || !isStudentOrgForActivity(props.currentUser, props.activity)) {
     return false;
   }
-  if (props.activity.accomplishmentForm?.isCompleted) return false;
   if (props.activity.status === 'Rejected' || props.activity.approvalStatus === 'Rejected') return false;
-  return isDadApprovedByOvcsas.value;
+  const deferredForAccompRevision =
+    isDeferred.value && Boolean(props.activity.accomplishmentForm?.isCompleted);
+  if (props.activity.accomplishmentForm?.isCompleted && !deferredForAccompRevision) return false;
+  return isDadApprovedByOvcsas.value || deferredForAccompRevision;
 });
 
 const activeStagePermission = computed(() => {
@@ -227,6 +232,56 @@ const dadPreparedSig = computed(() =>
     ? resolveDadPreparedBySignatory(props.activity, effectiveDadForm.value)
     : { name: '—', role: 'Organization Officer' }
 );
+const dadSignatoryBlocks = computed(() => {
+  if (!props.activity) return [];
+  const rows = resolveDadSignatoryRows(props.activity, effectiveDadForm.value);
+  const blocks: Array<{ num: number; label: string; name: string; role: string }> = [];
+  for (const row of rows) {
+    if (row.left) blocks.push(row.left);
+    if (row.right) blocks.push(row.right);
+  }
+  return blocks;
+});
+const dadParticipantsDisplay = computed(() => {
+  if (effectiveDadForm.value.participantsText) return effectiveDadForm.value.participantsText;
+  const list = effectiveDadForm.value.participants;
+  if (Array.isArray(list) && list.length > 0) {
+    return list
+      .map((p: any) => {
+        if (typeof p === 'string') return p;
+        if (p?.name) return p.position ? `${p.name} (${p.position})` : p.name;
+        if (p?.category) {
+          const countPart = p.count !== undefined && p.count !== null ? `: ${p.count}` : '';
+          const notesPart = p.notes ? ` — ${p.notes}` : '';
+          return `${p.category}${countPart}${notesPart}`;
+        }
+        return '';
+      })
+      .filter(Boolean)
+      .join('\n') || 'None specified';
+  }
+  return 'None specified';
+});
+const dadVenueRowsDisplay = computed(() => {
+  const rows = effectiveDadForm.value.venueRows;
+  if (!Array.isArray(rows)) return [];
+  return rows.map((r: any) => ({
+    venue: r?.venue || r?.venueName || '—',
+    specifiedDate: r?.specifiedDate || r?.dateNeeded || '—',
+    duration: r?.duration || r?.timeNeeded || '—',
+    remarks: r?.remarks || '—'
+  }));
+});
+const dadFacilitiesDisplay = computed(() => {
+  const rows = effectiveDadForm.value.campusFacilities;
+  if (!Array.isArray(rows)) return [];
+  return rows.map((f: any) => ({
+    quantity: f?.quantity ?? '—',
+    description: f?.description || f?.item || '—',
+    duration: f?.duration || f?.timeNeeded || 'Event duration',
+    remarks: f?.remarks || '—'
+  }));
+});
 const dadPoeLine = computed(() => resolveDadPoeLine(effectiveDadForm.value));
 const dadDurationDisplay = computed(() => {
   const raw = String(effectiveDadForm.value.durationDays ?? '').trim();
@@ -374,7 +429,10 @@ const org = computed(() => {
 const isActivityDeferred = (act?: Activity | null): boolean =>
   Boolean(
     act &&
-    (act.workflowStatus === 'DEFERRED' || act.approvalStatus === 'Deferred' || act.status === 'Deferred')
+    (String(act.workflowStatus || '').toUpperCase() === 'DEFERRED' ||
+      String(act.approvalStatus || '').toLowerCase() === 'deferred' ||
+      String(act.status || '').toUpperCase().includes('DEFERRED') ||
+      String(act.approvalStage || '').toUpperCase().includes('DEFERRED'))
   );
 
 const handleSaveDesignForm = (form: ActivityDesignForm) => {
@@ -653,7 +711,8 @@ const handleSaveAccomplishmentForm = (form: ActivityAccomplishmentForm) => {
 
 const handleSaveAccomplishmentDraft = (form: ActivityAccomplishmentForm) => {
   if (!props.activity) return;
-  if (props.activity.accomplishmentForm?.isCompleted) {
+  const deferredForAccompRevision = isActivityDeferred(props.activity);
+  if (props.activity.accomplishmentForm?.isCompleted && !deferredForAccompRevision) {
     emit(
       'showToast',
       'Accomplishment Report Locked 🔒',
@@ -1227,10 +1286,10 @@ const handleConfirmDeferFromModal = () => {
                   type="button"
                   @click="isDesignFormOpen = true"
                   class="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs active:scale-95"
-                  title="Fill out and submit the Detailed Activity Design Form"
+                  :title="activity.designForm?.isCompleted ? 'Revise deferred Detailed Activity Design Form' : 'Fill out and submit the Detailed Activity Design Form'"
                 >
                   <FileEdit class="w-3.5 h-3.5 text-white" />
-                  <span>Fill Out DAD Form</span>
+                  <span>{{ activity.designForm?.isCompleted ? 'Revise DAD Form' : 'Fill Out DAD Form' }}</span>
                 </button>
                 <button
                   v-else-if="activity.designForm?.isCompleted"
@@ -1509,7 +1568,7 @@ const handleConfirmDeferFromModal = () => {
               <div class="pt-2 border-t border-slate-100 space-y-1.5">
                 <h5 class="text-xs font-bold text-slate-800 uppercase">Participants</h5>
                 <p class="text-xs text-slate-700 leading-relaxed whitespace-pre-line">
-                  {{ effectiveDadForm.participantsText || (effectiveDadForm.participants?.length ? effectiveDadForm.participants.map(p => (typeof p === 'string' ? p : `${p.name} (${p.position})`)).join(', ') : 'None specified') }}
+                  {{ dadParticipantsDisplay }}
                 </p>
               </div>
             </div>
@@ -1560,7 +1619,7 @@ const handleConfirmDeferFromModal = () => {
               <template v-else>
                 <div class="space-y-2 pt-1">
                   <h5 class="text-xs font-bold text-slate-800">Venue/s</h5>
-                  <div v-if="effectiveDadForm.venueRows?.length" class="overflow-x-auto">
+                  <div v-if="dadVenueRowsDisplay.length" class="overflow-x-auto">
                     <table class="w-full text-left text-xs">
                       <thead class="bg-slate-50 text-slate-500 font-semibold border-b border-slate-200">
                         <tr>
@@ -1571,11 +1630,11 @@ const handleConfirmDeferFromModal = () => {
                         </tr>
                       </thead>
                       <tbody class="divide-y divide-slate-100">
-                        <tr v-for="(vRow, i) in effectiveDadForm.venueRows" :key="i">
+                        <tr v-for="(vRow, i) in dadVenueRowsDisplay" :key="i">
                           <td class="p-2.5 font-semibold text-slate-900">{{ vRow.venue }}</td>
                           <td class="p-2.5 text-slate-600">{{ vRow.specifiedDate }}</td>
                           <td class="p-2.5 text-slate-600">{{ vRow.duration }}</td>
-                          <td class="p-2.5 text-slate-500">{{ vRow.remarks || '—' }}</td>
+                          <td class="p-2.5 text-slate-500">{{ vRow.remarks }}</td>
                         </tr>
                       </tbody>
                     </table>
@@ -1585,7 +1644,7 @@ const handleConfirmDeferFromModal = () => {
 
                 <div class="space-y-2 pt-2 border-t border-slate-100">
                   <h5 class="text-xs font-bold text-slate-800">Campus Facilities</h5>
-                  <div v-if="effectiveDadForm.campusFacilities?.length" class="overflow-x-auto">
+                  <div v-if="dadFacilitiesDisplay.length" class="overflow-x-auto">
                     <table class="w-full text-left text-xs">
                       <thead class="bg-slate-50 text-slate-500 font-semibold border-b border-slate-200">
                         <tr>
@@ -1596,11 +1655,11 @@ const handleConfirmDeferFromModal = () => {
                         </tr>
                       </thead>
                       <tbody class="divide-y divide-slate-100">
-                        <tr v-for="(fac, i) in effectiveDadForm.campusFacilities" :key="i">
+                        <tr v-for="(fac, i) in dadFacilitiesDisplay" :key="i">
                           <td class="p-2.5 font-bold text-slate-900">{{ fac.quantity }}</td>
                           <td class="p-2.5 text-slate-800 font-medium">{{ fac.description }}</td>
                           <td class="p-2.5 text-slate-600">{{ fac.duration }}</td>
-                          <td class="p-2.5 text-slate-500">{{ fac.remarks || '—' }}</td>
+                          <td class="p-2.5 text-slate-500">{{ fac.remarks }}</td>
                         </tr>
                       </tbody>
                     </table>
@@ -1676,39 +1735,18 @@ const handleConfirmDeferFromModal = () => {
               <p v-else class="text-xs text-slate-500 italic">None attached.</p>
             </div>
 
-            <!-- Official Signatories (6-Block Routing) -->
+            <!-- Official Signatories (Dynamic Routing matching Official Export) -->
             <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs space-y-3">
-              <h4 class="text-sm font-bold text-slate-900">Official Signatories (6-Block Routing)</h4>
+              <h4 class="text-sm font-bold text-slate-900">Official Signatories ({{ dadSignatoryBlocks.length }}-Block Routing)</h4>
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                <div class="bg-slate-50/80 p-3 rounded-xl border border-slate-200/80">
-                  <span class="text-slate-500 block text-[11px]">(1) Prepared by:</span>
-                  <strong class="text-slate-900 uppercase">{{ dadPreparedSig.name }}</strong>
-                  <span class="text-slate-600 block text-[11px]">{{ dadPreparedSig.role }}</span>
-                </div>
-                <div class="bg-slate-50/80 p-3 rounded-xl border border-slate-200/80">
-                  <span class="text-slate-500 block text-[11px]">(4) Funds Cleared by:</span>
-                  <strong class="text-slate-900 uppercase">RHODA D. PERPETUA, CPA</strong>
-                  <span class="text-slate-600 block text-[11px]">Vice Chancellor for Administration and Finance</span>
-                </div>
-                <div class="bg-slate-50/80 p-3 rounded-xl border border-slate-200/80">
-                  <span class="text-slate-500 block text-[11px]">(2) Reviewed by:</span>
-                  <strong class="text-slate-900 uppercase">SYLVIA C. LABIAL, RPM</strong>
-                  <span class="text-slate-600 block text-[11px]">Director, OSD</span>
-                </div>
-                <div class="bg-slate-50/80 p-3 rounded-xl border border-slate-200/80">
-                  <span class="text-slate-500 block text-[11px]">(5) Approved by:</span>
-                  <strong class="text-slate-900 uppercase">ELNOR C. ROA, PhD</strong>
-                  <span class="text-slate-600 block text-[11px]">Chancellor</span>
-                </div>
-                <div class="bg-slate-50/80 p-3 rounded-xl border border-slate-200/80">
-                  <span class="text-slate-500 block text-[11px]">(3) Endorsed by:</span>
-                  <strong class="text-slate-900 uppercase">ARLEEN B. UY, MPA</strong>
-                  <span class="text-slate-600 block text-[11px]">Vice Chancellor for Student Affairs and Services</span>
-                </div>
-                <div class="bg-slate-50/80 p-3 rounded-xl border border-slate-200/80">
-                  <span class="text-slate-500 block text-[11px]">(6) Recorded by:</span>
-                  <strong class="text-slate-900 uppercase">RAFAEL J. VICENTE</strong>
-                  <span class="text-slate-600 block text-[11px]">Monitoring and Evaluation Personnel</span>
+                <div
+                  v-for="sig in dadSignatoryBlocks"
+                  :key="sig.num"
+                  class="bg-slate-50/80 p-3 rounded-xl border border-slate-200/80"
+                >
+                  <span class="text-slate-500 block text-[11px]">({{ sig.num }}) {{ sig.label }}</span>
+                  <strong class="text-slate-900 uppercase">{{ sig.name }}</strong>
+                  <span class="text-slate-600 block text-[11px]">{{ sig.role }}</span>
                 </div>
               </div>
             </div>
@@ -1795,9 +1833,20 @@ const handleConfirmDeferFromModal = () => {
                 </div>
               </div>
 
-              <!-- Official Document Preview & Read-Only Form View -->
+              <!-- Official Document Preview & Form View/Revision -->
               <div class="flex items-center gap-2 flex-wrap shrink-0">
                 <button
+                  v-if="canFillAccomplishment"
+                  type="button"
+                  @click="isAccomplishmentFormOpen = true"
+                  class="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs active:scale-95"
+                  title="Revise deferred Accomplishment Report form"
+                >
+                  <Edit3 class="w-3.5 h-3.5 text-white" />
+                  <span>Revise Accomplishment Report</span>
+                </button>
+                <button
+                  v-else
                   type="button"
                   @click="isAccomplishmentFormOpen = true"
                   class="px-3 py-1.5 bg-slate-700 hover:bg-slate-800 text-white font-bold text-xs rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs active:scale-95"
@@ -2310,91 +2359,6 @@ const handleConfirmDeferFromModal = () => {
                 <Loader2 v-if="isAdvancingStep" class="w-4 h-4 animate-spin" />
                 <CheckCircle2 v-else class="w-4 h-4" />
                 <span>{{ isAdvancingStep ? 'Approving...' : 'Confirm & Approve' }}</span>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <!-- REVISION REQUEST MODAL OVERLAY -->
-        <div
-          v-if="isRevisionModalOpen"
-          class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4 animate-in fade-in duration-200"
-        >
-          <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 animate-in zoom-in-95 duration-200">
-            <div class="flex items-start justify-between gap-3 pb-3 border-b border-slate-100">
-              <div>
-                <div class="flex items-center gap-2">
-                  <span class="px-2 py-0.5 bg-amber-100 text-amber-900 rounded font-extrabold text-[10px] uppercase">
-                    Official Evaluator Notice
-                  </span>
-                  <span class="text-xs text-slate-500 font-semibold">
-                    {{ activeTab === 'accomplishment' ? 'Phase 2: Accomplishment Report' : 'Phase 1: Detailed Design' }}
-                  </span>
-                </div>
-                <h3 class="text-base font-extrabold text-slate-900 mt-1">
-                  Request Document Revision
-                </h3>
-              </div>
-              <button
-                @click="isRevisionModalOpen = false"
-                class="text-slate-400 hover:text-slate-700 p-1 rounded-lg transition-colors cursor-pointer"
-              >
-                <X class="w-5 h-5" />
-              </button>
-            </div>
-
-            <div class="mt-4 space-y-3.5">
-              <div class="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs">
-                <span class="text-slate-400 block text-[10px] uppercase font-semibold">Document Subject</span>
-                <span class="font-extrabold text-slate-900 text-sm">{{ activity.programActivity || activity.title }}</span>
-                <div class="text-[11px] text-slate-500 mt-0.5">Submitted by: {{ activity.proposedBy }} ({{ activity.orgId }})</div>
-              </div>
-
-              <div>
-                <label class="block text-xs font-bold text-slate-700 mb-1.5">
-                  Select Quick Revision Reason:
-                </label>
-                <div class="space-y-1.5">
-                  <button
-                    v-for="reason in presetRevisionReasons"
-                    :key="reason"
-                    @click="selectedPresetReason = reason"
-                    class="w-full text-left p-2.5 rounded-xl text-xs transition-colors border cursor-pointer"
-                    :class="selectedPresetReason === reason
-                      ? 'bg-amber-50 border-amber-400 text-amber-950 font-semibold shadow-2xs'
-                      : 'bg-slate-50/70 border-slate-200 text-slate-600 hover:bg-slate-100'"
-                  >
-                    {{ reason }}
-                  </button>
-                </div>
-              </div>
-
-              <div>
-                <label class="block text-xs font-bold text-slate-700 mb-1">
-                  Custom Revision Instructions for Student Officers:
-                </label>
-                <textarea
-                  v-model="revisionComment"
-                  rows="3"
-                  placeholder="Provide specific notes, requirements, or documents needed for resubmission..."
-                  class="w-full p-3 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-amber-500 focus:bg-white text-slate-900"
-                />
-              </div>
-            </div>
-
-            <div class="flex items-center justify-end gap-2.5 mt-5 pt-3 border-t border-slate-100">
-              <button
-                @click="isRevisionModalOpen = false"
-                class="btn-secondary"
-              >
-                Cancel
-              </button>
-              <button
-                @click="handleConfirmRevision"
-                class="btn-warning"
-              >
-                <Send class="w-3.5 h-3.5" />
-                <span>Send Revision Request</span>
               </button>
             </div>
           </div>

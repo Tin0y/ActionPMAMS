@@ -543,16 +543,6 @@ export async function changeCurrentUserPassword(
       serverPayload = await res.json().catch(() => ({}));
       if (res.ok && serverPayload.success) {
         serverOk = true;
-      } else if (res.status === 404 || res.status === 502 || res.status === 503) {
-        // Vercel static deployment: verify current password strictly against latest stored/default password
-        const expected = getKnownAccountPassword(effectiveEmail) || 'Password@2026';
-        if (cleanCurrent !== expected) {
-          return {
-            ok: false,
-            status: 401,
-            message: 'Current password is incorrect.'
-          };
-        }
       } else {
         return {
           ok: false,
@@ -561,11 +551,17 @@ export async function changeCurrentUserPassword(
             serverPayload?.message ||
             (res.status === 401
               ? 'Current password is incorrect.'
-              : 'Failed to update password. Please check your inputs.')
+              : res.status >= 500
+                ? 'Server temporarily unavailable. Please try updating your password again.'
+                : 'Failed to update password. Please check your inputs.')
         };
       }
     } catch {
-      // Backend temporarily offline or network glitch
+      return {
+        ok: false,
+        status: 503,
+        message: 'Unable to connect to the server to update your password. Please try again.'
+      };
     }
 
     // Persist new password locally

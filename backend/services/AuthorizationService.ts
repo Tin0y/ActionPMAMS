@@ -442,7 +442,7 @@ export function enforceGenericActivityWritePolicy(
   }
 
   if (callerIsOrgOfficer) {
-    if (!caller.orgId || !isSameOrg(caller.orgId, targetOrg)) {
+    if (!canModifyOrgActivity(caller, targetOrg)) {
       return {
         ok: false,
         status: 403,
@@ -450,7 +450,7 @@ export function enforceGenericActivityWritePolicy(
         message: `Forbidden: Organization Officers of ${caller.orgId || 'unassigned'} cannot create or modify records belonging to ${targetOrg}.`
       };
     }
-    if (requestedOrg && !isSameOrg(caller.orgId, requestedOrg)) {
+    if (requestedOrg && !canModifyOrgActivity(caller, requestedOrg)) {
       return {
         ok: false,
         status: 403,
@@ -515,9 +515,9 @@ export function enforceGenericActivityWritePolicy(
         (incoming.status === 'Approved' ||
           incoming.approvalStatus === 'Fully Approved' ||
           incoming.actionPlanStatus === 'Approved');
-      const isFinalApproved =
-        isApprovedChoice && Boolean(incoming.designForm?.isCompleted) &&
-        (incoming.status === 'Approved' || incoming.approvalStatus === 'Fully Approved');
+      // Action Plan triage approval NEVER bypasses the multi-stage DAD workflow.
+      // New Action Plan items start in Draft at Stage 1 (or Pending at Stage 2 if DAD is already submitted).
+      const dadDoneOnCreate = !isRejectedChoice && Boolean(incoming.designForm?.isCompleted);
       const stage1Title = isCol
         ? 'Stage 1: College Organization Submission'
         : 'Stage 1: Organization Submission';
@@ -527,28 +527,20 @@ export function enforceGenericActivityWritePolicy(
         id: incoming.id || `ACT-${new Date().getFullYear()}-${canonicalOrg}-${Math.floor(100 + Math.random() * 900)}`,
         orgId: canonicalOrg as any,
         office: incoming.office || canonicalOrg,
-        status: isFinalApproved ? 'Approved' : (isRejectedChoice ? 'Rejected' : 'Draft'),
-        workflowStatus: isFinalApproved ? 'COMPLETED' : (isRejectedChoice ? 'REJECTED' : 'DRAFT'),
-        approvalStatus: isFinalApproved ? 'Fully Approved' : (isRejectedChoice ? 'Rejected' : 'Draft'),
+        status: isRejectedChoice ? 'Rejected' : (dadDoneOnCreate ? 'Pending' : 'Draft'),
+        workflowStatus: isRejectedChoice ? 'REJECTED' : (dadDoneOnCreate ? 'IN_PROGRESS' : 'DRAFT'),
+        approvalStatus: isRejectedChoice ? 'Rejected' : (dadDoneOnCreate ? 'Pending Review' : 'Draft'),
         actionPlanStatus: isApprovedChoice ? 'Approved' : (isRejectedChoice ? 'Rejected' : (incoming.actionPlanStatus || 'Draft')),
         actionPlanDecision: isApprovedChoice ? 'Approved' : (isRejectedChoice ? 'Rejected' : incoming.actionPlanDecision),
-        approvalStageIndex: 1,
-        approvalStage: isFinalApproved ? 'Approved by Organization' : (isRejectedChoice ? 'Rejected by Organization' : stage1Title),
-        currentApproverRole: isFinalApproved || isRejectedChoice ? undefined : 'ROLE_ORGANIZATION',
-        timeline: getInitialTimelineForActionPlan(canonicalOrg),
-        approvalDecisions: isFinalApproved ? [
-          {
-            id: `dec-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-            activityId: incoming.id || '',
-            approverId: caller.id,
-            approverName: caller.name,
-            approverRole: activeRole || 'ROLE_ORGANIZATION',
-            stageName: 'Organization Approval',
-            decision: 'APPROVE',
-            remarks: incoming.rejectionRemarks || 'Approved by Organization Officer',
-            timestamp: new Date().toISOString()
-          }
-        ] : (isRejectedChoice ? [
+        approvalStageIndex: dadDoneOnCreate ? 2 : 1,
+        approvalStage: isRejectedChoice
+          ? 'Rejected by Organization'
+          : (dadDoneOnCreate ? 'Stage 2: Assigned Adviser Review' : stage1Title),
+        currentApproverRole: isRejectedChoice ? undefined : (dadDoneOnCreate ? 'ROLE_ADVISER' : 'ROLE_ORGANIZATION'),
+        timeline: dadDoneOnCreate
+          ? getWorkflowTimelineForOrg(canonicalOrg, true)
+          : getInitialTimelineForActionPlan(canonicalOrg),
+        approvalDecisions: isRejectedChoice ? [
           {
             id: `dec-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
             activityId: incoming.id || '',
@@ -560,7 +552,7 @@ export function enforceGenericActivityWritePolicy(
             remarks: incoming.rejectionRemarks || 'Rejected by Organization',
             timestamp: new Date().toISOString()
           }
-        ] : []),
+        ] : [],
         workflowHistory: [],
         rejectedBy: isRejectedChoice ? (incoming.rejectedBy || caller.name) : undefined,
         rejectedAt: isRejectedChoice ? (incoming.rejectedAt || new Date().toISOString()) : undefined,
@@ -655,8 +647,10 @@ export function enforceGenericActivityWritePolicy(
   const existingWasApproved = isApprovedLikeStatus(existing);
   const existingWasRejected =
     existing.status === 'Rejected' || existing.approvalStatus === 'Rejected';
+  const existingIsPostDadLocked =
+    existingWasApproved || (existingWasRejected && Boolean(existing.designForm?.isCompleted));
 
-  if (!callerIsAdmin && !isActionPlan && (existingWasApproved || existingWasRejected)) {
+  if (!callerIsAdmin && (existingIsPostDadLocked || (!isActionPlan && existingWasRejected))) {
     return {
       ok: false,
       status: 403,
@@ -713,9 +707,10 @@ export function enforceGenericActivityWritePolicy(
   }
 
   const existingIsDeferred = Boolean(
-    existing.workflowStatus === 'DEFERRED' ||
-    existing.approvalStatus === 'Deferred' ||
-    existing.status === 'Deferred'
+    String(existing.workflowStatus || '').toUpperCase() === 'DEFERRED' ||
+    String(existing.approvalStatus || '').toLowerCase() === 'deferred' ||
+    String(existing.status || '').toUpperCase().includes('DEFERRED') ||
+    String(existing.approvalStage || '').toUpperCase().includes('DEFERRED')
   );
   const existingAccompDone = Boolean(existing.accomplishmentForm?.isCompleted);
   const existingDadDone = Boolean(existing.designForm?.isCompleted);

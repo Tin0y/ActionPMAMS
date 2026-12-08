@@ -166,12 +166,14 @@ const daysGrid = computed(() => {
   const totalDays = new Date(year, month + 1, 0).getDate();
   const prevMonthDays = new Date(year, month, 0).getDate();
 
+  const prevYear = month === 0 ? year - 1 : year;
+  const prevMonthNum = month === 0 ? 12 : month;
   const days = [];
   for (let i = firstDayIndex - 1; i >= 0; i--) {
     days.push({
       dayNumber: prevMonthDays - i,
       isCurrentMonth: false,
-      dateString: `${year}-${String(month).padStart(2, '0')}-${String(prevMonthDays - i).padStart(2, '0')}`
+      dateString: `${prevYear}-${String(prevMonthNum).padStart(2, '0')}-${String(prevMonthDays - i).padStart(2, '0')}`
     });
   }
 

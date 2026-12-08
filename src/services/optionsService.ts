@@ -537,7 +537,17 @@ export async function toggleDropdownOptionActive(id: string): Promise<SystemDrop
     await syncOptionMutation(`/api/options/${id}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ isActive: opt.isActive })
+      body: JSON.stringify({
+        id: opt.id,
+        category: opt.category,
+        label: opt.label,
+        value: opt.value,
+        description: opt.description,
+        order: opt.order,
+        isActive: opt.isActive,
+        isSystemProtected: opt.isSystemProtected,
+        metadata: opt.metadata
+      })
     });
   } catch (err) {
     opt.isActive = prevActive;
@@ -790,6 +800,5 @@ export function getDynamicCollegeCodes(organizations: StudentOrganization[] = []
   return codes;
 }
 
-// Automatically sync on initial module import
-syncOptionsWithBackend();
+// Options are synced from backend once a session is verified (in App.vue) to avoid unauthenticated 401 noise on landing.
 

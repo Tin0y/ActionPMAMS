@@ -1923,9 +1923,11 @@ var init_UserRepository = __esm({
       constructor() {
         this.users = /* @__PURE__ */ new Map();
         this.isLoaded = false;
-        this.loadFromDatabase().catch((err) => {
-          console.warn("[UserRepository] Initial DB load warning:", err.message);
-        });
+        if (!process.env.VERCEL) {
+          this.loadFromDatabase().catch((err) => {
+            console.warn("[UserRepository] Initial DB load warning:", err.message);
+          });
+        }
       }
       async loadFromDatabase() {
         try {
@@ -2578,7 +2580,7 @@ async function requireAuth(req, res, next) {
     }
     if (!isAdmin) {
       const headerOrgId = req.headers["x-org-id"];
-      if (typeof headerOrgId === "string" && headerOrgId.trim() && (!user.orgId || user.orgId.trim().toUpperCase() !== headerOrgId.trim().toUpperCase())) {
+      if (typeof headerOrgId === "string" && headerOrgId.trim() && (!user.orgId || !isSameOrg(user.orgId, headerOrgId.trim()))) {
         return res.status(403).json({
           timestamp: (/* @__PURE__ */ new Date()).toISOString(),
           status: 403,
@@ -2632,6 +2634,7 @@ var BCRYPT_COST, SESSION_COOKIE_NAME, CSRF_COOKIE_NAME, SESSION_TTL_SECONDS, SES
 var init_AuthService = __esm({
   "backend/services/AuthService.ts"() {
     init_initialData();
+    init_organizationUtils();
     init_database();
     init_passwordValidation();
     BCRYPT_COST = 12;
@@ -3191,13 +3194,15 @@ var init_AuthService = __esm({
         AND revoked_at IS NULL;
     `);
         let newSessionToken;
-        try {
-          newSessionToken = await this.createSession(
-            dbUser.id,
-            dbUser.role || "Student Organization Officer",
-            SESSION_TTL_SECONDS
-          );
-        } catch {
+        if (!sessionHash) {
+          try {
+            newSessionToken = await this.createSession(
+              dbUser.id,
+              dbUser.role || "Student Organization Officer",
+              SESSION_TTL_SECONDS
+            );
+          } catch {
+          }
         }
         Promise.resolve().then(() => (init_UserRepository(), UserRepository_exports)).then((m) => m.userRepository.loadFromDatabase()).catch(() => {
         });
@@ -3555,6 +3560,7 @@ var ActivityRepository = class {
       `);
       if (rows && rows.length > 0) {
         let normalizedCount = 0;
+        const freshMap = /* @__PURE__ */ new Map();
         for (const row of rows) {
           const existing = this.activities.get(row.id) || {};
           const isHistoricalSeedWithDad = row.id?.startsWith("ACT-2026-") && row.id !== "ACT-2026-012" && Boolean(existing.designForm?.isCompleted);
@@ -3592,19 +3598,21 @@ var ActivityRepository = class {
             ),
             strategicObjectives: row.strategicObjectives || existing.strategicObjectives,
             expectedOutput: row.expectedOutput || row.targetOutputs || existing.expectedOutput,
+            kpiOutcome: row.keyPerformanceIndicators || existing.kpiOutcome,
             fundSource: row.fundSource || existing.fundSource,
             lineItemBudget: row.lineItemBudget || existing.lineItemBudget,
             budgetLineItems: row.budgetLineItems || existing.budgetLineItems || [],
             approvalStatus: row.approvalStatus || existing.approvalStatus || row.status,
             approvalStageIndex: row.approvalStageIndex || existing.approvalStageIndex || 1,
-            currentApproverRole: row.currentApproverRole || existing.currentApproverRole,
+            currentApproverRole: row.currentApproverRole ?? void 0,
             approvalDecisions: row.approvalDecisions || existing.approvalDecisions || [],
-            rejectionRemarks: row.rejectionRemarks || existing.rejectionRemarks,
-            rejectedBy: row.rejectedBy || existing.rejectedBy,
-            rejectedAt: row.rejectedAt || existing.rejectedAt,
-            deferredRemarks: row.deferredRemarks || existing.deferredRemarks,
+            rejectionRemarks: row.rejectionRemarks ?? void 0,
+            rejectedBy: row.rejectedBy ?? void 0,
+            rejectedAt: row.rejectedAt ?? void 0,
+            deferredRemarks: row.deferredRemarks ?? void 0,
+            deferReason: row.deferredRemarks ?? void 0,
             actionPlanStatus: row.actionPlanStatus || existing.actionPlanStatus,
-            actionPlanDecision: row.actionPlanDecision || existing.actionPlanDecision,
+            actionPlanDecision: row.actionPlanDecision ?? void 0,
             version: row.version || existing.version || 1
           };
           let needsDbSync = Boolean(!row.designForm?.isCompleted && resolvedDesignForm?.isCompleted);
@@ -3652,11 +3660,12 @@ var ActivityRepository = class {
             needsDbSync = true;
             normalizedCount++;
           }
-          this.activities.set(merged.id, merged);
+          freshMap.set(merged.id, merged);
           if (needsDbSync) {
             await this.save(merged);
           }
         }
+        this.activities = freshMap;
         this.isLoaded = true;
         console.log(`[ActivityRepository] Loaded ${rows.length} activities from PostgreSQL (${normalizedCount} normalized to Stage 1 Draft without DAD).`);
       }
@@ -4039,9 +4048,11 @@ var ActionPlanRepository = class {
     this.folders = /* @__PURE__ */ new Map();
     this.isLoaded = false;
     this.seedDefaults();
-    this.loadFromDatabase().catch((err) => {
-      console.warn("[ActionPlanRepository] Failed initial DB load, using defaults:", err.message);
-    });
+    if (!process.env.VERCEL) {
+      this.loadFromDatabase().catch((err) => {
+        console.warn("[ActionPlanRepository] Failed initial DB load, using defaults:", err.message);
+      });
+    }
   }
   seedDefaults() {
     for (const f of INITIAL_ACTION_PLAN_FOLDERS) {
@@ -4069,9 +4080,10 @@ var ActionPlanRepository = class {
         ORDER BY action_plan_id ASC;
       `);
       if (rows && rows.length > 0) {
+        const freshFolders = /* @__PURE__ */ new Map();
         for (const row of rows) {
           const existing = this.folders.get(row.id) || {};
-          this.folders.set(row.id, {
+          freshFolders.set(row.id, {
             ...existing,
             ...row,
             id: row.id || existing.id,
@@ -4089,6 +4101,7 @@ var ActionPlanRepository = class {
             description: row.description || existing.description
           });
         }
+        this.folders = freshFolders;
         this.isLoaded = true;
         console.log(`[ActionPlanRepository] Loaded ${rows.length} action plan folders from PostgreSQL.`);
       }
@@ -4498,7 +4511,7 @@ function enforceGenericActivityWritePolicy(caller, incoming, existing) {
     };
   }
   if (callerIsOrgOfficer) {
-    if (!caller.orgId || !isSameOrg(caller.orgId, targetOrg)) {
+    if (!canModifyOrgActivity(caller, targetOrg)) {
       return {
         ok: false,
         status: 403,
@@ -4506,7 +4519,7 @@ function enforceGenericActivityWritePolicy(caller, incoming, existing) {
         message: `Forbidden: Organization Officers of ${caller.orgId || "unassigned"} cannot create or modify records belonging to ${targetOrg}.`
       };
     }
-    if (requestedOrg && !isSameOrg(caller.orgId, requestedOrg)) {
+    if (requestedOrg && !canModifyOrgActivity(caller, requestedOrg)) {
       return {
         ok: false,
         status: 403,
@@ -4545,35 +4558,23 @@ function enforceGenericActivityWritePolicy(caller, incoming, existing) {
     if (isActionPlan && canModifyOrgActivity(caller, canonicalOrg)) {
       const isRejectedChoice = incoming.status === "Rejected" || incoming.approvalStatus === "Rejected" || incoming.actionPlanStatus === "Rejected";
       const isApprovedChoice = !isRejectedChoice && (incoming.status === "Approved" || incoming.approvalStatus === "Fully Approved" || incoming.actionPlanStatus === "Approved");
-      const isFinalApproved = isApprovedChoice && Boolean(incoming.designForm?.isCompleted) && (incoming.status === "Approved" || incoming.approvalStatus === "Fully Approved");
+      const dadDoneOnCreate = !isRejectedChoice && Boolean(incoming.designForm?.isCompleted);
       const stage1Title2 = isCol ? "Stage 1: College Organization Submission" : "Stage 1: Organization Submission";
       const cleanNew2 = {
         ...incoming,
         id: incoming.id || `ACT-${(/* @__PURE__ */ new Date()).getFullYear()}-${canonicalOrg}-${Math.floor(100 + Math.random() * 900)}`,
         orgId: canonicalOrg,
         office: incoming.office || canonicalOrg,
-        status: isFinalApproved ? "Approved" : isRejectedChoice ? "Rejected" : "Draft",
-        workflowStatus: isFinalApproved ? "COMPLETED" : isRejectedChoice ? "REJECTED" : "DRAFT",
-        approvalStatus: isFinalApproved ? "Fully Approved" : isRejectedChoice ? "Rejected" : "Draft",
+        status: isRejectedChoice ? "Rejected" : dadDoneOnCreate ? "Pending" : "Draft",
+        workflowStatus: isRejectedChoice ? "REJECTED" : dadDoneOnCreate ? "IN_PROGRESS" : "DRAFT",
+        approvalStatus: isRejectedChoice ? "Rejected" : dadDoneOnCreate ? "Pending Review" : "Draft",
         actionPlanStatus: isApprovedChoice ? "Approved" : isRejectedChoice ? "Rejected" : incoming.actionPlanStatus || "Draft",
         actionPlanDecision: isApprovedChoice ? "Approved" : isRejectedChoice ? "Rejected" : incoming.actionPlanDecision,
-        approvalStageIndex: 1,
-        approvalStage: isFinalApproved ? "Approved by Organization" : isRejectedChoice ? "Rejected by Organization" : stage1Title2,
-        currentApproverRole: isFinalApproved || isRejectedChoice ? void 0 : "ROLE_ORGANIZATION",
-        timeline: getInitialTimelineForActionPlan(canonicalOrg),
-        approvalDecisions: isFinalApproved ? [
-          {
-            id: `dec-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-            activityId: incoming.id || "",
-            approverId: caller.id,
-            approverName: caller.name,
-            approverRole: activeRole || "ROLE_ORGANIZATION",
-            stageName: "Organization Approval",
-            decision: "APPROVE",
-            remarks: incoming.rejectionRemarks || "Approved by Organization Officer",
-            timestamp: (/* @__PURE__ */ new Date()).toISOString()
-          }
-        ] : isRejectedChoice ? [
+        approvalStageIndex: dadDoneOnCreate ? 2 : 1,
+        approvalStage: isRejectedChoice ? "Rejected by Organization" : dadDoneOnCreate ? "Stage 2: Assigned Adviser Review" : stage1Title2,
+        currentApproverRole: isRejectedChoice ? void 0 : dadDoneOnCreate ? "ROLE_ADVISER" : "ROLE_ORGANIZATION",
+        timeline: dadDoneOnCreate ? getWorkflowTimelineForOrg(canonicalOrg, true) : getInitialTimelineForActionPlan(canonicalOrg),
+        approvalDecisions: isRejectedChoice ? [
           {
             id: `dec-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
             activityId: incoming.id || "",
@@ -4654,7 +4655,8 @@ function enforceGenericActivityWritePolicy(caller, incoming, existing) {
   }
   const existingWasApproved = isApprovedLikeStatus(existing);
   const existingWasRejected = existing.status === "Rejected" || existing.approvalStatus === "Rejected";
-  if (!callerIsAdmin && !isActionPlan && (existingWasApproved || existingWasRejected)) {
+  const existingIsPostDadLocked = existingWasApproved || existingWasRejected && Boolean(existing.designForm?.isCompleted);
+  if (!callerIsAdmin && (existingIsPostDadLocked || !isActionPlan && existingWasRejected)) {
     return {
       ok: false,
       status: 403,
@@ -4701,7 +4703,7 @@ function enforceGenericActivityWritePolicy(caller, incoming, existing) {
     };
   }
   const existingIsDeferred = Boolean(
-    existing.workflowStatus === "DEFERRED" || existing.approvalStatus === "Deferred" || existing.status === "Deferred"
+    String(existing.workflowStatus || "").toUpperCase() === "DEFERRED" || String(existing.approvalStatus || "").toLowerCase() === "deferred" || String(existing.status || "").toUpperCase().includes("DEFERRED") || String(existing.approvalStage || "").toUpperCase().includes("DEFERRED")
   );
   const existingAccompDone = Boolean(existing.accomplishmentForm?.isCompleted);
   const existingDadDone = Boolean(existing.designForm?.isCompleted);
@@ -5157,6 +5159,7 @@ var WorkflowService = class {
       ...activity,
       approvalStatus: "Deferred",
       status: "DEFERRED",
+      workflowStatus: "DEFERRED",
       approvalStage: "DEFERRED FOR REVISION",
       deferReason: reason.trim(),
       deferredRemarks: reason.trim(),
@@ -5306,7 +5309,7 @@ var WorkflowService = class {
       id: `wf-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
       stageId: actualStage,
       stageName: stageTitle,
-      action: "DEFER",
+      action: "REJECT",
       actorId: effectiveUser.id,
       actorName: effectiveUser.name,
       actorRole: effectiveUser.role,
@@ -5317,7 +5320,9 @@ var WorkflowService = class {
       ...activity,
       approvalStatus: "Rejected",
       status: "Rejected",
+      workflowStatus: "REJECTED",
       approvalStage: "REJECTED",
+      currentApproverRole: void 0,
       rejectionRemarks: remarks.trim(),
       rejectedBy: `${effectiveUser.name} (${effectiveUser.role})`,
       rejectedAt: (/* @__PURE__ */ new Date()).toISOString(),
@@ -6450,10 +6455,19 @@ notificationController.delete("/:id", async (req, res) => {
   try {
     const all = await notificationRepository.listRecent(250);
     const target = all.find((n) => n.id === req.params.id);
-    if (target && !isNotificationVisibleToUser(target, user)) {
+    if (!target) {
+      return res.status(404).json({ success: false, message: "Notification not found." });
+    }
+    if (!isNotificationVisibleToUser(target, user)) {
       return res.status(403).json({ success: false, message: "Forbidden: Notification belongs to another user." });
     }
-    await notificationRepository.deleteById(req.params.id);
+    const callerRole = getActiveSessionRole(user);
+    const isPersonal = Boolean(target.userId && target.userId === user.id);
+    if (isAdminRole(callerRole) || isPersonal) {
+      await notificationRepository.deleteById(req.params.id);
+    } else {
+      await notificationRepository.markRead(req.params.id, user.id);
+    }
     return res.status(200).json({ success: true });
   } catch (error) {
     console.error("[NotificationController] Delete error:", error);
@@ -6956,10 +6970,15 @@ activityController.post("/batch-save", requireAuth, async (req, res) => {
     ) : [];
     const caller = req.authUser;
     const validatedList = [];
+    const preservedLockedList = [];
     for (const item of list) {
       const existing = item?.id ? activityRepository.findById(item.id) : void 0;
       const check = enforceGenericActivityWritePolicy(caller, item || {}, existing);
       if (!check.ok) {
+        if (existing && check.code === "LOCKED_ACTIVITY" && canModifyOrgActivity(caller, existing.orgId)) {
+          preservedLockedList.push(existing);
+          continue;
+        }
         return res.status(check.status).json({
           timestamp: (/* @__PURE__ */ new Date()).toISOString(),
           status: check.status,
@@ -6998,6 +7017,7 @@ activityController.post("/batch-save", requireAuth, async (req, res) => {
       await activityRepository.deleteById(delId);
     }
     const savedList = validatedList.length > 0 ? await activityRepository.batchSave(validatedList, caller.id) : [];
+    const combinedList = [...preservedLockedList, ...savedList];
     actionPlanRepository.loadFromDatabase().catch(() => {
     });
     recordAuditLog({
@@ -7012,13 +7032,13 @@ activityController.post("/batch-save", requireAuth, async (req, res) => {
       },
       ipAddress: req.ip
     });
-    const batchOrg = savedList[0]?.orgId || caller.orgId || "Organization";
+    const batchOrg = combinedList[0]?.orgId || caller.orgId || "Organization";
     void emitSystemNotificationWithEmail({
       type: "SYSTEM",
       title: `Action Plan Updated (${batchOrg})`,
       message: `${caller.name} (${caller.activeRole || caller.role}) saved ${savedList.length} action plan ${savedList.length === 1 ? "activity" : "activities"}${deletableIds.length > 0 ? ` and removed ${deletableIds.length}` : ""} for ${batchOrg}.`,
-      activityId: savedList[0]?.id,
-      activityTitle: `${batchOrg} Action Plan (${savedList.length} ${savedList.length === 1 ? "activity" : "activities"})`,
+      activityId: combinedList[0]?.id,
+      activityTitle: `${batchOrg} Action Plan (${combinedList.length} ${combinedList.length === 1 ? "activity" : "activities"})`,
       stageName: "Action Plan Editor",
       actorName: caller.name,
       actorRole: caller.activeRole || caller.role,
@@ -7030,7 +7050,7 @@ activityController.post("/batch-save", requireAuth, async (req, res) => {
       status: 200,
       success: true,
       message: `Successfully saved ${savedList.length} activities.`,
-      data: savedList,
+      data: combinedList,
       deletedIds: deletableIds
     });
   } catch (err) {
@@ -7834,9 +7854,11 @@ var OrganizationRepository = class {
     this.orgs = /* @__PURE__ */ new Map();
     this.isLoaded = false;
     this.seedDefaults();
-    this.loadFromDatabase().catch((err) => {
-      console.warn("[OrganizationRepository] Failed initial DB load, using defaults:", err.message);
-    });
+    if (!process.env.VERCEL) {
+      this.loadFromDatabase().catch((err) => {
+        console.warn("[OrganizationRepository] Failed initial DB load, using defaults:", err.message);
+      });
+    }
   }
   seedDefaults() {
     for (const org of ORGANIZATIONS) {
@@ -7872,6 +7894,7 @@ var OrganizationRepository = class {
         ORDER BY organization_id ASC;
       `);
       if (rows && rows.length > 0) {
+        const freshOrgs = /* @__PURE__ */ new Map();
         for (const row of rows) {
           const existing = this.orgs.get(row.id) || this.orgs.get(row.acronym) || {};
           const hasDbMembers = Array.isArray(row.membersList);
@@ -7882,7 +7905,7 @@ var OrganizationRepository = class {
           const attachmentCount = Array.isArray(attachments) ? attachments.length : Number(row.attachmentCount ?? existing.attachmentCount ?? 0);
           const resolvedType = String(row.type || existing.type || existing.organizationType || "").trim().toUpperCase() === "CENTRAL" ? "CENTRAL" : String(row.type || existing.type || existing.organizationType || "").trim().toUpperCase() === "COLLEGE" ? "COLLEGE" : ["SSC", "KAABAG", "SENSSO", "SENSO"].includes(String(row.id || row.acronym || "").trim().toUpperCase()) ? "CENTRAL" : "COLLEGE";
           const currentYear = (/* @__PURE__ */ new Date()).getFullYear();
-          this.orgs.set(row.id, {
+          freshOrgs.set(row.id, {
             ...existing,
             ...row,
             id: row.id || existing.id,
@@ -7908,6 +7931,7 @@ var OrganizationRepository = class {
             attachments
           });
         }
+        this.orgs = freshOrgs;
         this.isLoaded = true;
         syncGlobalOrganizationsList(this.findAll());
         console.log(`[OrganizationRepository] Loaded ${rows.length} organizations from PostgreSQL.`);
@@ -8018,9 +8042,11 @@ var FiscalYearRepository = class {
     this.fiscalYears = /* @__PURE__ */ new Map();
     this.isLoaded = false;
     this.seedDefaults();
-    this.loadFromDatabase().catch((err) => {
-      console.warn("[FiscalYearRepository] Failed initial DB load, using defaults:", err.message);
-    });
+    if (!process.env.VERCEL) {
+      this.loadFromDatabase().catch((err) => {
+        console.warn("[FiscalYearRepository] Failed initial DB load, using defaults:", err.message);
+      });
+    }
   }
   seedDefaults() {
     for (const fy of INITIAL_FISCAL_YEARS) {
@@ -8481,9 +8507,11 @@ var OptionRepository = class {
     this.options = /* @__PURE__ */ new Map();
     this.isLoaded = false;
     this.seedDefaults();
-    this.loadFromDatabase().catch((err) => {
-      console.warn("[OptionRepository] Failed initial DB load, using defaults:", err.message);
-    });
+    if (!process.env.VERCEL) {
+      this.loadFromDatabase().catch((err) => {
+        console.warn("[OptionRepository] Failed initial DB load, using defaults:", err.message);
+      });
+    }
   }
   seedDefaults() {
     for (const opt of INITIAL_DROPDOWN_OPTIONS) {
@@ -10340,9 +10368,11 @@ var TemplateRepository = class {
     this.templates = /* @__PURE__ */ new Map();
     this.isLoaded = false;
     this.seedDefaults();
-    this.loadFromDatabase().catch((err) => {
-      console.warn("[TemplateRepository] Failed initial DB load, using defaults:", err.message);
-    });
+    if (!process.env.VERCEL) {
+      this.loadFromDatabase().catch((err) => {
+        console.warn("[TemplateRepository] Failed initial DB load, using defaults:", err.message);
+      });
+    }
   }
   seedDefaults() {
     for (const t of INITIAL_ACTION_PLAN_TEMPLATES) {
@@ -12005,6 +12035,7 @@ async function initPostgresDatabase() {
     ALTER TABLE apmams.organizations ADD COLUMN IF NOT EXISTS president varchar(100);
     ALTER TABLE apmams.organizations ADD COLUMN IF NOT EXISTS email varchar(150);
     ALTER TABLE apmams.organizations ADD COLUMN IF NOT EXISTS registered_number varchar(100);
+    ALTER TABLE apmams.organizations ADD COLUMN IF NOT EXISTS logo_url text;
     ALTER TABLE apmams.organizations ADD COLUMN IF NOT EXISTS sub_orgs jsonb DEFAULT '[]'::jsonb;
     ALTER TABLE apmams.organizations ADD COLUMN IF NOT EXISTS nature varchar(255);
     ALTER TABLE apmams.organizations ADD COLUMN IF NOT EXISTS status varchar(50) DEFAULT 'Active';
@@ -12574,15 +12605,31 @@ var lastLoadedAtMs = 0;
 var inflightLoad = null;
 var SERVERLESS_REFRESH_TTL_MS = 3e3;
 async function loadAllRepositoriesFromDatabase() {
-  await Promise.all([
-    organizationRepository.loadFromDatabase(),
-    userRepository.loadFromDatabase(),
-    actionPlanRepository.loadFromDatabase(),
-    activityRepository.loadFromDatabase(),
-    fiscalYearRepository.loadFromDatabase(),
-    templateRepository.loadFromDatabase(),
-    optionRepository.loadFromDatabase()
-  ]);
+  if (process.env.VERCEL) {
+    await Promise.all([
+      organizationRepository.loadFromDatabase(),
+      userRepository.loadFromDatabase()
+    ]);
+    await Promise.all([
+      actionPlanRepository.loadFromDatabase(),
+      activityRepository.loadFromDatabase()
+    ]);
+    await Promise.all([
+      fiscalYearRepository.loadFromDatabase(),
+      templateRepository.loadFromDatabase()
+    ]);
+    await optionRepository.loadFromDatabase();
+  } else {
+    await Promise.all([
+      organizationRepository.loadFromDatabase(),
+      userRepository.loadFromDatabase(),
+      actionPlanRepository.loadFromDatabase(),
+      activityRepository.loadFromDatabase(),
+      fiscalYearRepository.loadFromDatabase(),
+      templateRepository.loadFromDatabase(),
+      optionRepository.loadFromDatabase()
+    ]);
+  }
   hasLoadedOnce = true;
   lastLoadedAtMs = Date.now();
 }
@@ -12648,7 +12695,9 @@ function createApiApp(options) {
   if (options?.enableServerlessHydration) {
     app2.use("/api", async (req, res, next) => {
       try {
-        const isMutating = ["POST", "PUT", "PATCH", "DELETE"].includes(req.method.toUpperCase());
+        const path = req.path || "";
+        const isDirectDbRoute = path.startsWith("/auth") || path.startsWith("/files") || path.startsWith("/notifications") || path === "/health";
+        const isMutating = !isDirectDbRoute && ["POST", "PUT", "PATCH", "DELETE"].includes(req.method.toUpperCase());
         await ensureBackendReady({ runSchemaSync: false, forceRefresh: isMutating });
         next();
       } catch (err) {

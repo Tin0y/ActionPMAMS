@@ -462,6 +462,10 @@ export class ApiService {
         const data = await res.json().catch(() => ({}));
         return { success: true, data: data.data, message: data.message, status: res.status };
       }
+      if (res.status === 401 || res.status === 403) {
+        const data = await res.json().catch(() => ({}));
+        return { success: false, message: data.message || 'Forbidden', status: res.status };
+      }
       return await clientGetOrganization(orgId);
     } catch {
       return await clientGetOrganization(orgId);
@@ -479,6 +483,10 @@ export class ApiService {
         const data = await res.json().catch(() => ({}));
         return { success: true, data: data.data, message: data.message, status: res.status };
       }
+      if (res.status === 401 || res.status === 403) {
+        const data = await res.json().catch(() => ({}));
+        return { success: false, message: data.message || 'Forbidden', status: res.status };
+      }
       return await clientGetOrganizationMembers(orgId);
     } catch {
       return await clientGetOrganizationMembers(orgId);
@@ -495,6 +503,10 @@ export class ApiService {
       if (res.ok) {
         const data = await res.json().catch(() => ({}));
         return { success: true, data: data.data, message: data.message, status: res.status };
+      }
+      if (res.status === 401 || res.status === 403) {
+        const data = await res.json().catch(() => ({}));
+        return { success: false, message: data.message || 'Forbidden', status: res.status };
       }
       return await clientGetOrganizationAttachments(orgId);
     } catch {

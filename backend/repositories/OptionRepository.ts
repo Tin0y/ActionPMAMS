@@ -8,9 +8,11 @@ export class OptionRepository {
 
   constructor() {
     this.seedDefaults();
-    this.loadFromDatabase().catch(err => {
-      console.warn('[OptionRepository] Failed initial DB load, using defaults:', err.message);
-    });
+    if (!process.env.VERCEL) {
+      this.loadFromDatabase().catch(err => {
+        console.warn('[OptionRepository] Failed initial DB load, using defaults:', err.message);
+      });
+    }
   }
 
   private seedDefaults() {

@@ -642,7 +642,9 @@ const reverifySessionFromServer = async () => {
     const isDifferentUserOrRole =
       !localUser ||
       localUser.id !== serverUser.id ||
-      localRole !== serverRole;
+      localRole !== serverRole ||
+      (localUser.orgId || '') !== (serverUser.orgId || '') ||
+      (localUser.actualOrg || '') !== (serverUser.actualOrg || '');
 
     if (isDifferentUserOrRole) {
       authenticatedUser.value = serverUser;
@@ -710,9 +712,7 @@ const handleCrossTabAuthEvent = (payload?: { event?: string; userId?: string | n
   if (payload.event === 'LOGOUT') {
     applyLoggedOutClientState();
   } else if (payload.event === 'LOGIN') {
-    if (!authenticatedUser.value || authenticatedUser.value.id !== payload.userId) {
-      void reverifySessionFromServer();
-    }
+    void reverifySessionFromServer();
   }
 };
 
@@ -1834,7 +1834,12 @@ const handleUpdateProfile = async (updatedData: Partial<UserAccount>) => {
     const updatedSessionUser: UserAccount = {
       ...res.user,
       role: currentUser.value.role,
-      activeRole: currentUser.value.activeRole
+      activeRole: currentUser.value.activeRole,
+      orgId: currentUser.value.orgId,
+      actualOrg: currentUser.value.actualOrg,
+      parentOrg: currentUser.value.parentOrg,
+      orgName: currentUser.value.orgName,
+      displayRole: currentUser.value.displayRole
     };
     authenticatedUser.value = updatedSessionUser;
 
@@ -1852,8 +1857,9 @@ const handleUpdateProfile = async (updatedData: Partial<UserAccount>) => {
       localStorage.setItem('msun_user_accounts', JSON.stringify(userAccounts.value));
     } catch {}
 
-    if (res.user.orgId && res.user.orgId !== 'ADMIN' && res.user.orgId !== 'COLLEGE') {
-      selectedOrgFilter.value = res.user.orgId as OrgId;
+    const preservedOrgId = updatedSessionUser.orgId;
+    if (preservedOrgId && !['ADMIN', 'COLLEGE', 'OSD', 'OVCSAS', 'OC', 'ALL'].includes(preservedOrgId.toUpperCase())) {
+      selectedOrgFilter.value = preservedOrgId as OrgId;
     }
 
     const title = updatedData.avatar === ''

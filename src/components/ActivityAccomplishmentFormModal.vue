@@ -82,9 +82,10 @@ const isDeferredForRevision = computed<boolean>(() => {
   const act = props.activity;
   if (!act) return false;
   return (
-    act.workflowStatus === 'DEFERRED' ||
-    act.approvalStatus === 'Deferred' ||
-    act.status === 'Deferred'
+    String(act.workflowStatus || '').toUpperCase() === 'DEFERRED' ||
+    String(act.approvalStatus || '').toLowerCase() === 'deferred' ||
+    String(act.status || '').toUpperCase().includes('DEFERRED') ||
+    String(act.approvalStage || '').toUpperCase().includes('DEFERRED')
   );
 });
 

@@ -158,12 +158,14 @@ const daysInMonthGrid = computed(() => {
   const totalDays = new Date(year, month + 1, 0).getDate();
   const prevMonthDays = new Date(year, month, 0).getDate();
 
+  const prevYear = month === 0 ? year - 1 : year;
+  const prevMonthNum = month === 0 ? 12 : month;
   const days = [];
   for (let i = firstDayIndex - 1; i >= 0; i--) {
     days.push({
       dayNumber: prevMonthDays - i,
       isCurrentMonth: false,
-      dateString: `${year}-${String(month).padStart(2, '0')}-${String(prevMonthDays - i).padStart(2, '0')}`
+      dateString: `${prevYear}-${String(prevMonthNum).padStart(2, '0')}-${String(prevMonthDays - i).padStart(2, '0')}`
     });
   }
 
@@ -176,11 +178,13 @@ const daysInMonthGrid = computed(() => {
   }
 
   const remainingCells = 35 - days.length > 0 ? 35 - days.length : 42 - days.length;
+  const nextYear = month === 11 ? year + 1 : year;
+  const nextMonthNum = month === 11 ? 1 : month + 2;
   for (let i = 1; i <= remainingCells; i++) {
     days.push({
       dayNumber: i,
       isCurrentMonth: false,
-      dateString: `${year}-${String(month + 2).padStart(2, '0')}-${String(i).padStart(2, '0')}`
+      dateString: `${nextYear}-${String(nextMonthNum).padStart(2, '0')}-${String(i).padStart(2, '0')}`
     });
   }
 
@@ -474,7 +478,7 @@ const handleQuickApprove = (activity: Activity) => {
                 </span>
               </td>
               <td class="p-3.5 text-slate-600 text-xs max-w-xs truncate">
-                {{ activity.workflowHistory?.slice().reverse().find(h => h.action === 'DEFERRED')?.remarks || 'Returned for document revision' }}
+                {{ activity.deferReason || activity.deferredRemarks || activity.workflowHistory?.slice().reverse().find(h => h.action === 'DEFER' || (h as any).action === 'DEFERRED')?.remark || (activity.workflowHistory?.slice().reverse().find(h => h.action === 'DEFER' || (h as any).action === 'DEFERRED') as any)?.remarks || 'Returned for document revision' }}
               </td>
               <td class="p-3.5 text-right whitespace-nowrap">
                 <button

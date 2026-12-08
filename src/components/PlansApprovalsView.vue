@@ -460,10 +460,16 @@ const handleConfirmDefer = async () => {
           message: 'Returning proposal to organization with revision remarks. Please wait...',
           tone: 'amber'
         },
-        () => apiService.deferActivity(targetActivity.id, props.currentUser!, note)
+        () => apiService.deferActivity(targetActivity, props.currentUser!, note)
       );
       if (apiResult.success && apiResult.activity) {
         emit('updateActivity', apiResult.activity, true);
+        notificationService.notifyActivityDeferral({
+          activity: apiResult.activity,
+          actor: props.currentUser,
+          reason: note,
+          stageId: getTimelineStageIndex(targetActivity)
+        });
         emit(
           'showToast',
           'Activity Proposal Deferred',
@@ -520,10 +526,14 @@ const handleResubmitActivity = async (activity: Activity) => {
           message: 'Forwarding updated proposal back to the approval workflow. Please wait...',
           tone: 'blue'
         },
-        () => apiService.resubmitActivity(activity.id, props.currentUser!)
+        () => apiService.resubmitActivity(activity, props.currentUser!)
       );
       if (apiResult.success && apiResult.activity) {
         emit('updateActivity', apiResult.activity, true);
+        notificationService.notifyActivitySubmission({
+          activity: apiResult.activity,
+          submitter: props.currentUser
+        });
         emit(
           'showToast',
           'Activity Resubmitted! 🚀',
@@ -1482,7 +1492,7 @@ const filterByActionPlan = (fiscalYear: string) => {
               <div class="flex items-center gap-1.5">
                 <ShieldCheck class="w-4 h-4 text-emerald-600" />
                 <span class="text-xs font-extrabold text-slate-900">
-                  {{ isCollegeOrg(activity.orgId) ? 'College Approval Workflow (8 Stages to Final Liquidation)' : 'Central Org Workflow (7 Stages to Final Liquidation - No Dean Stage)' }}
+                  {{ isCollegeOrg(activity.orgId) ? 'College Approval Workflow (7 Stages to Final Liquidation)' : 'Central Org Workflow (6 Stages to Final Liquidation - No Dean Stage)' }}
                 </span>
               </div>
               <span class="text-[11px] font-extrabold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200">

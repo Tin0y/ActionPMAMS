@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import type { Request, Response, NextFunction } from 'express';
 import { AdditionalOrgAffiliation, UserAccount, UserRole } from '../../src/types';
 import { INITIAL_USER_ACCOUNTS } from '../../src/data/initialData';
+import { isSameOrg } from '../../src/utils/organizationUtils';
 import { executeRawSql, queryRow, sqlEscape, sqlText } from '../database';
 import { validateStrongPasswordRequirements } from '../../src/utils/passwordValidation';
 
@@ -1189,15 +1190,18 @@ export class AuthService {
         AND revoked_at IS NULL;
     `);
 
-    // Create a fresh active session token for the user whose password was changed
+    // Keep the caller's already-authenticated active session intact (preserving any switched role/org context);
+    // only create a fresh session if the caller had no active session hash.
     let newSessionToken: string | undefined;
-    try {
-      newSessionToken = await this.createSession(
-        dbUser.id,
-        dbUser.role || 'Student Organization Officer',
-        SESSION_TTL_SECONDS
-      );
-    } catch {}
+    if (!sessionHash) {
+      try {
+        newSessionToken = await this.createSession(
+          dbUser.id,
+          dbUser.role || 'Student Organization Officer',
+          SESSION_TTL_SECONDS
+        );
+      } catch {}
+    }
 
     // Asynchronously reload userRepository to keep in-memory cache synchronized with PostgreSQL
     import('../repositories/UserRepository').then(m => m.userRepository.loadFromDatabase()).catch(() => {});
@@ -1298,7 +1302,7 @@ export async function requireAuth(req: AuthenticatedRequest, res: Response, next
       if (
         typeof headerOrgId === 'string' &&
         headerOrgId.trim() &&
-        (!user.orgId || user.orgId.trim().toUpperCase() !== headerOrgId.trim().toUpperCase())
+        (!user.orgId || !isSameOrg(user.orgId, headerOrgId.trim()))
       ) {
         return res.status(403).json({
           timestamp: new Date().toISOString(),

@@ -8,9 +8,11 @@ export class UserRepository {
   private isLoaded = false;
 
   constructor() {
-    this.loadFromDatabase().catch(err => {
-      console.warn('[UserRepository] Initial DB load warning:', err.message);
-    });
+    if (!process.env.VERCEL) {
+      this.loadFromDatabase().catch(err => {
+        console.warn('[UserRepository] Initial DB load warning:', err.message);
+      });
+    }
   }
 
   public async loadFromDatabase(): Promise<void> {
