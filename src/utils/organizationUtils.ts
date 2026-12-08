@@ -1,5 +1,23 @@
 import { UserRole, UserAccount, StudentOrganization, SystemDropdownOption, Activity, formatUserRole } from '../types';
-import { getEmailDomain } from '../services/optionsService';
+
+function readConfiguredEmailDomain(): string {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem('msun_system_dropdown_options');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          const found = parsed.find(
+            (o: any) => o && o.category === 'system_setting' && o.label === 'email_domain' && o.isActive !== false
+          );
+          const val = String(found?.value || '').trim().replace(/^@+/, '').toLowerCase();
+          if (val) return val;
+        }
+      }
+    }
+  } catch {}
+  return 'msunaawan.edu.ph';
+}
 
 export interface SubOrgOption {
   value: string;
@@ -1168,7 +1186,7 @@ export function generateAutoUsernameAndEmail(
 
   return {
     username: uniqueUsername,
-    email: `${uniqueUsername}@${getEmailDomain()}`
+    email: `${uniqueUsername}@${readConfiguredEmailDomain()}`
   };
 }
 

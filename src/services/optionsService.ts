@@ -1,7 +1,12 @@
 import { ref, computed } from 'vue';
 import { SystemDropdownOption, SystemOptionCategory, Activity, StudentOrganization } from '../types';
 import { INITIAL_DROPDOWN_OPTIONS } from '../data/initialData';
-import { notifyOrganizationsUpdated } from './db';
+
+function notifyOrganizationsUpdated(): void {
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new CustomEvent('msun-organizations-updated'));
+  }
+}
 
 const LS_SYSTEM_OPTIONS = 'msun_system_dropdown_options';
 

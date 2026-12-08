@@ -165,383 +165,6 @@ var init_types = __esm({
   }
 });
 
-// src/utils/accomplishmentSignatories.ts
-var init_accomplishmentSignatories = __esm({
-  "src/utils/accomplishmentSignatories.ts"() {
-    init_optionsService();
-  }
-});
-
-// src/utils/controlNumber.ts
-var init_controlNumber = __esm({
-  "src/utils/controlNumber.ts"() {
-    init_optionsService();
-  }
-});
-
-// src/utils/dadSignatories.ts
-var init_dadSignatories = __esm({
-  "src/utils/dadSignatories.ts"() {
-    init_initialData();
-    init_accomplishmentSignatories();
-    init_controlNumber();
-    init_optionsService();
-  }
-});
-
-// src/utils/templateValidation.ts
-function normalizeTemplateName(name) {
-  return String(name || "").trim().replace(/\s+/g, " ");
-}
-function validateTemplateName(rawName, existingTemplates, excludeTemplateId) {
-  const normalizedName = normalizeTemplateName(rawName);
-  if (!normalizedName) {
-    return { valid: false, normalizedName, error: "Template Name is required." };
-  }
-  if (normalizedName.length < TEMPLATE_NAME_MIN_LENGTH) {
-    return {
-      valid: false,
-      normalizedName,
-      error: `Template Name must be at least ${TEMPLATE_NAME_MIN_LENGTH} characters.`
-    };
-  }
-  if (normalizedName.length > TEMPLATE_NAME_MAX_LENGTH) {
-    return {
-      valid: false,
-      normalizedName,
-      error: `Template Name must be ${TEMPLATE_NAME_MAX_LENGTH} characters or fewer.`
-    };
-  }
-  const targetKey = normalizedName.toLowerCase();
-  const conflict = existingTemplates.find((t) => {
-    if (excludeTemplateId && t.id === excludeTemplateId) return false;
-    return normalizeTemplateName(t.name).toLowerCase() === targetKey;
-  });
-  if (conflict) {
-    return {
-      valid: false,
-      normalizedName,
-      error: `A template named "${conflict.name}" already exists. Please use a distinct name.`
-    };
-  }
-  return { valid: true, normalizedName };
-}
-function generateUniqueTemplateCopyName(sourceName, existingTemplates) {
-  const cleanSource = normalizeTemplateName(sourceName) || "Template";
-  const baseCopy = cleanSource.toLowerCase().startsWith("copy of ") ? cleanSource.replace(/\s+\(\d+\)$/, "") : `Copy of ${cleanSource}`;
-  const existingKeys = new Set(
-    existingTemplates.map((t) => normalizeTemplateName(t.name).toLowerCase())
-  );
-  if (!existingKeys.has(baseCopy.toLowerCase())) {
-    return baseCopy.slice(0, TEMPLATE_NAME_MAX_LENGTH);
-  }
-  let counter = 2;
-  while (counter < 1e3) {
-    const suffix = ` (${counter})`;
-    const candidate = `${baseCopy.slice(0, TEMPLATE_NAME_MAX_LENGTH - suffix.length)}${suffix}`;
-    if (!existingKeys.has(candidate.toLowerCase())) {
-      return candidate;
-    }
-    counter += 1;
-  }
-  return `${baseCopy.slice(0, TEMPLATE_NAME_MAX_LENGTH - 8)} (${Date.now().toString(36)})`;
-}
-var TEMPLATE_NAME_MIN_LENGTH, TEMPLATE_NAME_MAX_LENGTH;
-var init_templateValidation = __esm({
-  "src/utils/templateValidation.ts"() {
-    TEMPLATE_NAME_MIN_LENGTH = 3;
-    TEMPLATE_NAME_MAX_LENGTH = 120;
-  }
-});
-
-// src/utils/passwordValidation.ts
-function getPasswordRequirementChecks(password) {
-  const safe = typeof password === "string" ? password : "";
-  return {
-    minLength: safe.length >= 8 && safe.length <= 128,
-    upperAndLower: /[A-Z]/.test(safe) && /[a-z]/.test(safe),
-    hasNumber: /[0-9]/.test(safe),
-    hasSpecial: /[^A-Za-z0-9\s]/.test(safe)
-  };
-}
-function validateStrongPasswordRequirements(password) {
-  const emptyChecks = {
-    minLength: false,
-    upperAndLower: false,
-    hasNumber: false,
-    hasSpecial: false
-  };
-  if (typeof password !== "string" || password.length === 0) {
-    return { valid: false, message: "Password is required.", checks: emptyChecks };
-  }
-  if (password.trim().length === 0) {
-    return {
-      valid: false,
-      message: "Password cannot consist solely of whitespace.",
-      checks: emptyChecks
-    };
-  }
-  if (password !== password.trim()) {
-    return {
-      valid: false,
-      message: "Password cannot start or end with spaces.",
-      checks: getPasswordRequirementChecks(password)
-    };
-  }
-  const checks = getPasswordRequirementChecks(password);
-  if (password.length > 128) {
-    return {
-      valid: false,
-      message: "Password must not exceed 128 characters.",
-      checks
-    };
-  }
-  if (!checks.minLength) {
-    return {
-      valid: false,
-      message: "Password must be at least 8 characters long.",
-      checks
-    };
-  }
-  if (!checks.upperAndLower) {
-    return {
-      valid: false,
-      message: "Password must contain both uppercase and lowercase letters.",
-      checks
-    };
-  }
-  if (!checks.hasNumber) {
-    return {
-      valid: false,
-      message: "Password must contain at least one number.",
-      checks
-    };
-  }
-  if (!checks.hasSpecial) {
-    return {
-      valid: false,
-      message: "Password must contain at least one special character.",
-      checks
-    };
-  }
-  return { valid: true, checks };
-}
-var init_passwordValidation = __esm({
-  "src/utils/passwordValidation.ts"() {
-  }
-});
-
-// src/services/auth.ts
-function sanitizeUserAccount(raw) {
-  const copy = { ...raw || {} };
-  delete copy.password;
-  delete copy.passwordHash;
-  delete copy.password_hash;
-  delete copy.newPassword;
-  delete copy.currentPassword;
-  delete copy.confirmPassword;
-  return copy;
-}
-var init_auth = __esm({
-  "src/services/auth.ts"() {
-    init_initialData();
-    init_organizationUtils();
-    init_passwordValidation();
-  }
-});
-
-// src/services/db.ts
-import { ref } from "vue";
-function readLS(key) {
-  try {
-    const raw = localStorage.getItem(key);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (key === LS_USERS && Array.isArray(parsed)) {
-        return parsed.map((u) => sanitizeUserAccount(u));
-      }
-      if (key === LS_ORGANIZATIONS && Array.isArray(parsed) && parsed.length > 0) {
-        syncGlobalOrganizationsList(parsed);
-      }
-      return parsed;
-    }
-  } catch {
-  }
-  return [];
-}
-var LS_USERS, LS_ORGANIZATIONS, liveOrganizations, dbStatus, dbErrorMessage, lastSyncTime;
-var init_db = __esm({
-  "src/services/db.ts"() {
-    init_initialData();
-    init_dadSignatories();
-    init_organizationUtils();
-    init_templateValidation();
-    init_auth();
-    LS_USERS = "msun_user_accounts";
-    LS_ORGANIZATIONS = "msun_student_organizations";
-    liveOrganizations = ref(
-      (() => {
-        const cached = readLS(LS_ORGANIZATIONS);
-        const list = cached.length > 0 ? cached : INITIAL_ORGANIZATIONS.map((o) => ({ ...o }));
-        syncGlobalOrganizationsList(list);
-        return list;
-      })()
-    );
-    dbStatus = ref("connected");
-    dbErrorMessage = ref("");
-    lastSyncTime = ref(/* @__PURE__ */ new Date());
-  }
-});
-
-// src/services/optionsService.ts
-import { ref as ref2, computed } from "vue";
-function sanitizeOptionList(list) {
-  return list.filter((o) => {
-    if (!o) return false;
-    if (o.id === "opt_off_3") return false;
-    if ((o.value || "").trim().toUpperCase() === "OSA") return false;
-    if ((o.label || "").trim().toUpperCase() === "OSA") return false;
-    return true;
-  });
-}
-function ensureSeededCategories(list) {
-  const result = [...list];
-  let changed = false;
-  const hasWeekOptions = result.some((o) => o.category === "timeframe_week");
-  let alreadyMigrated = false;
-  if (typeof localStorage !== "undefined") {
-    try {
-      alreadyMigrated = localStorage.getItem(LS_WEEK_SEED_FLAG) === "1";
-    } catch {
-    }
-  }
-  if (!hasWeekOptions && !alreadyMigrated) {
-    const weekSeeds = INITIAL_DROPDOWN_OPTIONS.filter((o) => o.category === "timeframe_week");
-    const existingIds2 = new Set(result.map((o) => o.id));
-    weekSeeds.forEach((seed) => {
-      if (!existingIds2.has(seed.id)) {
-        result.push({ ...seed });
-        changed = true;
-      }
-    });
-  }
-  if ((hasWeekOptions || changed) && !alreadyMigrated && typeof localStorage !== "undefined") {
-    try {
-      localStorage.setItem(LS_WEEK_SEED_FLAG, "1");
-    } catch {
-    }
-  }
-  const actSeeds = INITIAL_DROPDOWN_OPTIONS.filter((o) => o.category === "activity_type");
-  const existingIds = new Set(result.map((o) => o.id));
-  const existingActValues = new Set(result.filter((o) => o.category === "activity_type").map((o) => (o.value || "").trim().toLowerCase()));
-  actSeeds.forEach((seed) => {
-    if (!existingIds.has(seed.id) && !existingActValues.has((seed.value || "").trim().toLowerCase())) {
-      result.push({ ...seed });
-      existingIds.add(seed.id);
-      changed = true;
-    }
-  });
-  const autoSeedCategories = [
-    "official_signatory",
-    "accreditation_requirement",
-    "defer_reason",
-    "officer_role",
-    "sdg",
-    "system_setting"
-  ];
-  const existingCats = new Set(result.map((o) => o.category));
-  for (const cat of autoSeedCategories) {
-    if (!existingCats.has(cat)) {
-      const seeds = INITIAL_DROPDOWN_OPTIONS.filter((o) => o.category === cat);
-      seeds.forEach((seed) => {
-        if (!existingIds.has(seed.id)) {
-          result.push({ ...seed });
-          existingIds.add(seed.id);
-          changed = true;
-        }
-      });
-    }
-  }
-  INITIAL_DROPDOWN_OPTIONS.filter((o) => o.category === "system_setting" || o.category === "official_signatory").forEach((seed) => {
-    if (!existingIds.has(seed.id)) {
-      result.push({ ...seed });
-      existingIds.add(seed.id);
-      changed = true;
-    }
-  });
-  return { options: result, changed };
-}
-function loadInitialOptions() {
-  try {
-    const raw = localStorage.getItem(LS_SYSTEM_OPTIONS);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        const sanitized = sanitizeOptionList(parsed);
-        const { options, changed } = ensureSeededCategories(sanitized);
-        if (changed) {
-          try {
-            localStorage.setItem(LS_SYSTEM_OPTIONS, JSON.stringify(options));
-          } catch {
-          }
-        }
-        return options;
-      }
-    }
-  } catch (err) {
-    console.warn("[OptionsService] Error loading localStorage options:", err);
-  }
-  return sanitizeOptionList([...INITIAL_DROPDOWN_OPTIONS]);
-}
-function persistOptions() {
-  try {
-    systemOptions.value = sanitizeOptionList(systemOptions.value);
-    localStorage.setItem(LS_SYSTEM_OPTIONS, JSON.stringify(systemOptions.value));
-  } catch (err) {
-    console.warn("[OptionsService] Error saving to localStorage:", err);
-  }
-}
-async function syncOptionsWithBackend() {
-  try {
-    const res = await fetch("/api/options", { credentials: "include", cache: "no-store" });
-    if (res.ok) {
-      isOptionsBackendSynced.value = true;
-      const json = await res.json();
-      if (json.success && Array.isArray(json.data)) {
-        const sanitized = sanitizeOptionList(json.data);
-        const { options } = ensureSeededCategories(sanitized);
-        systemOptions.value = options;
-        persistOptions();
-      }
-    } else if (res.status === 404 || res.status === 502 || res.status === 503) {
-      isOptionsBackendSynced.value = false;
-    }
-  } catch (err) {
-    if (err instanceof TypeError) {
-      isOptionsBackendSynced.value = false;
-    }
-  }
-}
-var LS_SYSTEM_OPTIONS, LS_WEEK_SEED_FLAG, systemOptions, isOptionsBackendSynced;
-var init_optionsService = __esm({
-  "src/services/optionsService.ts"() {
-    init_initialData();
-    init_db();
-    LS_SYSTEM_OPTIONS = "msun_system_dropdown_options";
-    LS_WEEK_SEED_FLAG = "msun_options_seed_timeframe_week_v1";
-    systemOptions = ref2(loadInitialOptions());
-    isOptionsBackendSynced = ref2(true);
-    try {
-      systemOptions.value = sanitizeOptionList(systemOptions.value);
-      if (typeof localStorage !== "undefined") {
-        localStorage.setItem(LS_SYSTEM_OPTIONS, JSON.stringify(systemOptions.value));
-      }
-    } catch (e) {
-    }
-    syncOptionsWithBackend();
-  }
-});
-
 // src/utils/organizationUtils.ts
 function findMatchingOrgConfig(identifier, options) {
   if (!identifier) return void 0;
@@ -726,7 +349,6 @@ var ORGANIZATION_OPTIONS, getAccountDisplayRole;
 var init_organizationUtils = __esm({
   "src/utils/organizationUtils.ts"() {
     init_types();
-    init_optionsService();
     ORGANIZATION_OPTIONS = [
       // University Offices
       {
@@ -2205,6 +1827,83 @@ var init_database = __esm({
     };
     sharedPool = null;
     sharedPoolSig = "";
+  }
+});
+
+// src/utils/passwordValidation.ts
+function getPasswordRequirementChecks(password) {
+  const safe = typeof password === "string" ? password : "";
+  return {
+    minLength: safe.length >= 8 && safe.length <= 128,
+    upperAndLower: /[A-Z]/.test(safe) && /[a-z]/.test(safe),
+    hasNumber: /[0-9]/.test(safe),
+    hasSpecial: /[^A-Za-z0-9\s]/.test(safe)
+  };
+}
+function validateStrongPasswordRequirements(password) {
+  const emptyChecks = {
+    minLength: false,
+    upperAndLower: false,
+    hasNumber: false,
+    hasSpecial: false
+  };
+  if (typeof password !== "string" || password.length === 0) {
+    return { valid: false, message: "Password is required.", checks: emptyChecks };
+  }
+  if (password.trim().length === 0) {
+    return {
+      valid: false,
+      message: "Password cannot consist solely of whitespace.",
+      checks: emptyChecks
+    };
+  }
+  if (password !== password.trim()) {
+    return {
+      valid: false,
+      message: "Password cannot start or end with spaces.",
+      checks: getPasswordRequirementChecks(password)
+    };
+  }
+  const checks = getPasswordRequirementChecks(password);
+  if (password.length > 128) {
+    return {
+      valid: false,
+      message: "Password must not exceed 128 characters.",
+      checks
+    };
+  }
+  if (!checks.minLength) {
+    return {
+      valid: false,
+      message: "Password must be at least 8 characters long.",
+      checks
+    };
+  }
+  if (!checks.upperAndLower) {
+    return {
+      valid: false,
+      message: "Password must contain both uppercase and lowercase letters.",
+      checks
+    };
+  }
+  if (!checks.hasNumber) {
+    return {
+      valid: false,
+      message: "Password must contain at least one number.",
+      checks
+    };
+  }
+  if (!checks.hasSpecial) {
+    return {
+      valid: false,
+      message: "Password must contain at least one special character.",
+      checks
+    };
+  }
+  return { valid: true, checks };
+}
+var init_passwordValidation = __esm({
+  "src/utils/passwordValidation.ts"() {
   }
 });
 
@@ -10577,7 +10276,68 @@ import { Router as Router8 } from "express";
 
 // backend/repositories/TemplateRepository.ts
 init_initialData();
-init_templateValidation();
+
+// src/utils/templateValidation.ts
+var TEMPLATE_NAME_MIN_LENGTH = 3;
+var TEMPLATE_NAME_MAX_LENGTH = 120;
+function normalizeTemplateName(name) {
+  return String(name || "").trim().replace(/\s+/g, " ");
+}
+function validateTemplateName(rawName, existingTemplates, excludeTemplateId) {
+  const normalizedName = normalizeTemplateName(rawName);
+  if (!normalizedName) {
+    return { valid: false, normalizedName, error: "Template Name is required." };
+  }
+  if (normalizedName.length < TEMPLATE_NAME_MIN_LENGTH) {
+    return {
+      valid: false,
+      normalizedName,
+      error: `Template Name must be at least ${TEMPLATE_NAME_MIN_LENGTH} characters.`
+    };
+  }
+  if (normalizedName.length > TEMPLATE_NAME_MAX_LENGTH) {
+    return {
+      valid: false,
+      normalizedName,
+      error: `Template Name must be ${TEMPLATE_NAME_MAX_LENGTH} characters or fewer.`
+    };
+  }
+  const targetKey = normalizedName.toLowerCase();
+  const conflict = existingTemplates.find((t) => {
+    if (excludeTemplateId && t.id === excludeTemplateId) return false;
+    return normalizeTemplateName(t.name).toLowerCase() === targetKey;
+  });
+  if (conflict) {
+    return {
+      valid: false,
+      normalizedName,
+      error: `A template named "${conflict.name}" already exists. Please use a distinct name.`
+    };
+  }
+  return { valid: true, normalizedName };
+}
+function generateUniqueTemplateCopyName(sourceName, existingTemplates) {
+  const cleanSource = normalizeTemplateName(sourceName) || "Template";
+  const baseCopy = cleanSource.toLowerCase().startsWith("copy of ") ? cleanSource.replace(/\s+\(\d+\)$/, "") : `Copy of ${cleanSource}`;
+  const existingKeys = new Set(
+    existingTemplates.map((t) => normalizeTemplateName(t.name).toLowerCase())
+  );
+  if (!existingKeys.has(baseCopy.toLowerCase())) {
+    return baseCopy.slice(0, TEMPLATE_NAME_MAX_LENGTH);
+  }
+  let counter = 2;
+  while (counter < 1e3) {
+    const suffix = ` (${counter})`;
+    const candidate = `${baseCopy.slice(0, TEMPLATE_NAME_MAX_LENGTH - suffix.length)}${suffix}`;
+    if (!existingKeys.has(candidate.toLowerCase())) {
+      return candidate;
+    }
+    counter += 1;
+  }
+  return `${baseCopy.slice(0, TEMPLATE_NAME_MAX_LENGTH - 8)} (${Date.now().toString(36)})`;
+}
+
+// backend/repositories/TemplateRepository.ts
 init_database();
 var TemplateRepository = class {
   constructor() {
