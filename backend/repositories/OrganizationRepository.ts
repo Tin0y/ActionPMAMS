@@ -77,7 +77,7 @@ export class OrganizationRepository {
             ...row,
             id: row.id || existing.id,
             name: row.name || existing.name,
-            acronym: existing.acronym || row.acronym,
+            acronym: row.acronym || existing.acronym,
             type: resolvedType,
             organizationType: resolvedType,
             nature: row.nature || existing.nature || 'Academic & Student Governance',

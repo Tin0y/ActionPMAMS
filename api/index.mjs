@@ -2532,14 +2532,6 @@ async function requireAuth(req, res, next) {
     const token = extractSessionToken(req);
     const result = await authService.validateSession(token);
     if (!result.ok) {
-      const headerUserId = req.headers["x-user-id"];
-      if (typeof headerUserId === "string" && headerUserId.trim()) {
-        const found = await authService.findUserByAppId(headerUserId.trim());
-        if (found) {
-          req.authUser = found;
-          return next();
-        }
-      }
       console.warn(`[requireAuth] Session validation failed for ${req.method} ${req.originalUrl}:`, result.status, result.code, result.message);
       if (token) clearSessionCookie(req, res);
       return res.status(result.status).json({
@@ -4708,11 +4700,16 @@ function enforceGenericActivityWritePolicy(caller, incoming, existing) {
       message: "Forbidden: Cannot set stage approval status through generic update endpoints."
     };
   }
-  const existingDadDone = Boolean(existing.designForm?.isCompleted);
-  const nextDesignForm = existingDadDone && !callerIsAdmin ? existing.designForm : incoming.designForm !== void 0 ? incoming.designForm : existing.designForm;
-  const nextDadDone = Boolean(nextDesignForm?.isCompleted);
+  const existingIsDeferred = Boolean(
+    existing.workflowStatus === "DEFERRED" || existing.approvalStatus === "Deferred" || existing.status === "Deferred"
+  );
   const existingAccompDone = Boolean(existing.accomplishmentForm?.isCompleted);
-  const nextAccompForm = existingAccompDone && !callerIsAdmin ? existing.accomplishmentForm : incoming.accomplishmentForm !== void 0 ? incoming.accomplishmentForm : existing.accomplishmentForm;
+  const existingDadDone = Boolean(existing.designForm?.isCompleted);
+  const canReviseDad = existingIsDeferred && !existingAccompDone;
+  const nextDesignForm = existingDadDone && !callerIsAdmin && !canReviseDad ? existing.designForm : incoming.designForm !== void 0 ? incoming.designForm : existing.designForm;
+  const nextDadDone = Boolean(nextDesignForm?.isCompleted);
+  const canReviseAccomp = existingIsDeferred && existingAccompDone;
+  const nextAccompForm = existingAccompDone && !callerIsAdmin && !canReviseAccomp ? existing.accomplishmentForm : incoming.accomplishmentForm !== void 0 ? incoming.accomplishmentForm : existing.accomplishmentForm;
   const nextAccompDone = Boolean(nextAccompForm?.isCompleted);
   const ovcsasStageId = isCol ? 5 : 4;
   const accompStageId = isCol ? 6 : 5;
@@ -5201,7 +5198,7 @@ var WorkflowService = class {
     );
     const isOrgOfficerForOrg = (activeRole === "ROLE_ORGANIZATION" || effectiveUser.role === "ROLE_ORGANIZATION" || effectiveUser.role === "Student Organization Officer" || effectiveUser.role === "Org President" || effectiveUser.role === "Org Treasurer") && isSameOrg(effectiveUser.orgId, activity.orgId);
     const callerIsAdmin = activeRole === "ROLE_ADMIN" || effectiveUser.role === "ROLE_ADMIN" || effectiveUser.role === "System Administrator";
-    if (isActionPlan || isOrgOfficerForOrg) {
+    if (!activity.designForm?.isCompleted && (isActionPlan || isOrgOfficerForOrg)) {
       if (!isOrgOfficerForOrg && !callerIsAdmin) {
         return {
           success: false,
@@ -5927,6 +5924,9 @@ notificationController.use(requireAuth);
 var sseClients = /* @__PURE__ */ new Map();
 notificationController.get("/stream", (req, res) => {
   if (rejectImpersonationAttempt(req, res)) return;
+  if (process.env.VERCEL) {
+    return res.status(204).end();
+  }
   res.writeHead(200, {
     "Content-Type": "text/event-stream",
     "Cache-Control": "no-cache, no-transform",
@@ -7050,11 +7050,7 @@ activityController.post("/confirm-plan", requireAuth, async (req, res) => {
     if (!orgId) {
       return res.status(400).json({ success: false, message: "Missing organization identifier (orgId)" });
     }
-    const activeRole = normalizeOfficialRole(caller.activeRole || caller.role);
-    const callerRoles = (caller.roles || []).map((r) => normalizeOfficialRole(r));
-    const isSysAdmin = activeRole === "ROLE_ADMIN" || callerRoles.includes("ROLE_ADMIN");
-    const isOrgOfficer = (activeRole === "ROLE_ORGANIZATION" || callerRoles.includes("ROLE_ORGANIZATION")) && isSameOrg(caller.orgId, orgId);
-    if (!isSysAdmin && !isOrgOfficer) {
+    if (!canModifyOrgActivity(caller, orgId)) {
       return res.status(403).json({
         timestamp: (/* @__PURE__ */ new Date()).toISOString(),
         status: 403,
@@ -7891,7 +7887,7 @@ var OrganizationRepository = class {
             ...row,
             id: row.id || existing.id,
             name: row.name || existing.name,
-            acronym: existing.acronym || row.acronym,
+            acronym: row.acronym || existing.acronym,
             type: resolvedType,
             organizationType: resolvedType,
             nature: row.nature || existing.nature || "Academic & Student Governance",
@@ -11355,7 +11351,7 @@ var MIME_BY_EXT = {
 function normalizeScope(raw) {
   if (typeof raw !== "string") return null;
   const clean = raw.trim().toLowerCase();
-  if (clean === "organization" || clean === "dad" || clean === "accomplishment" || clean === "avatar") {
+  if (clean === "organization" || clean === "dad" || clean === "accomplishment" || clean === "avatar" || clean === "branding") {
     return clean;
   }
   return null;
@@ -11399,34 +11395,43 @@ fileController.get("/status", requireAuth, (req, res) => {
 fileController.post(
   "/upload",
   requireAuth,
-  express.raw({ type: () => true, limit: "16mb" }),
+  (req, res, next) => {
+    const ct = (req.headers["content-type"] || "").toLowerCase();
+    if (ct.includes("application/json") || Buffer.isBuffer(req.body)) {
+      return next();
+    }
+    return express.raw({ type: () => true, limit: "16mb" })(req, res, next);
+  },
   async (req, res) => {
     if (rejectImpersonationAttempt(req, res, { checkBodyUserId: false })) return;
     const caller = req.authUser;
     const activeRole = getActiveSessionRole(caller);
-    const scope = normalizeScope(req.query.scope);
+    const jsonBody = req.body && !Buffer.isBuffer(req.body) && typeof req.body === "object" ? req.body : null;
+    const scope = normalizeScope(req.query.scope ?? jsonBody?.scope);
     if (!scope) {
       return res.status(400).json({
         timestamp: (/* @__PURE__ */ new Date()).toISOString(),
         status: 400,
         success: false,
-        message: "Valid file scope is required (organization, dad, accomplishment, avatar)."
+        message: "Valid file scope is required (organization, dad, accomplishment, avatar, branding)."
       });
     }
-    const queryOrgId = typeof req.query.orgId === "string" ? req.query.orgId.trim() : "";
-    const queryActivityId = typeof req.query.activityId === "string" ? req.query.activityId.trim() : "";
+    const queryOrgId = typeof (req.query.orgId ?? jsonBody?.orgId) === "string" ? String(req.query.orgId ?? jsonBody?.orgId).trim() : "";
+    const queryActivityId = typeof (req.query.activityId ?? jsonBody?.activityId) === "string" ? String(req.query.activityId ?? jsonBody?.activityId).trim() : "";
     let resolvedOrgId = queryOrgId || caller.orgId || null;
-    if (scope === "organization") {
+    if (scope === "organization" || scope === "branding") {
       if (!isAdminRole(activeRole)) {
         return res.status(403).json({
           timestamp: (/* @__PURE__ */ new Date()).toISOString(),
           status: 403,
           success: false,
           code: "ADMIN_REQUIRED",
-          message: "Forbidden: Only System Administrators can upload organization accreditation documents."
+          message: scope === "branding" ? "Forbidden: Only System Administrators can upload system letterhead branding assets." : "Forbidden: Only System Administrators can upload organization accreditation documents."
         });
       }
-      if (!resolvedOrgId) {
+      if (scope === "branding") {
+        resolvedOrgId = "SYSTEM_BRANDING";
+      } else if (!resolvedOrgId) {
         return res.status(400).json({
           timestamp: (/* @__PURE__ */ new Date()).toISOString(),
           status: 400,
@@ -11449,7 +11454,17 @@ fileController.post(
     } else if (scope === "avatar") {
       resolvedOrgId = caller.orgId || null;
     }
-    const bodyBuffer = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    let bodyBuffer = Buffer.alloc(0);
+    if (Buffer.isBuffer(req.body)) {
+      bodyBuffer = req.body;
+    } else if (jsonBody && typeof jsonBody.dataBase64 === "string" && jsonBody.dataBase64.trim()) {
+      const rawB64 = jsonBody.dataBase64.trim();
+      const commaIdx = rawB64.indexOf(",");
+      const pureB64 = rawB64.startsWith("data:") && commaIdx >= 0 ? rawB64.slice(commaIdx + 1) : rawB64;
+      bodyBuffer = Buffer.from(pureB64, "base64");
+    } else if (typeof req.body === "string" && req.body.length > 0) {
+      bodyBuffer = Buffer.from(req.body, "binary");
+    }
     if (bodyBuffer.length === 0) {
       return res.status(400).json({
         timestamp: (/* @__PURE__ */ new Date()).toISOString(),
@@ -11467,7 +11482,7 @@ fileController.post(
         message: `File exceeds the maximum allowed upload size of ${Math.round(maxBytes / (1024 * 1024))} MB.`
       });
     }
-    const rawFileName = req.query.fileName || req.headers["x-file-name"];
+    const rawFileName = req.query.fileName || jsonBody?.fileName || req.headers["x-file-name"];
     const fileName = sanitizeFileName(rawFileName);
     const ext = fileName.includes(".") ? fileName.split(".").pop().toLowerCase() : "";
     if (!ext || !ALLOWED_EXTENSIONS.has(ext)) {
@@ -11478,16 +11493,17 @@ fileController.post(
         message: `Unsupported file type ".${ext || "unknown"}". Allowed: PDF, PNG, JPG, WEBP, GIF, DOC, DOCX, XLS, XLSX, CSV, TXT.`
       });
     }
-    if (scope === "avatar" && !["png", "jpg", "jpeg", "webp", "gif"].includes(ext)) {
+    if ((scope === "avatar" || scope === "branding") && !["png", "jpg", "jpeg", "webp", "gif"].includes(ext)) {
       return res.status(400).json({
         timestamp: (/* @__PURE__ */ new Date()).toISOString(),
         status: 400,
         success: false,
-        message: "Avatar uploads must be an image file (PNG, JPG, WEBP, or GIF)."
+        message: `${scope === "branding" ? "Branding banner" : "Avatar"} uploads must be an image file (PNG, JPG, WEBP, or GIF).`
       });
     }
     const headerMime = (req.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
-    const mimeType = headerMime && headerMime !== "application/octet-stream" ? headerMime : MIME_BY_EXT[ext] || "application/octet-stream";
+    const bodyMime = typeof jsonBody?.mimeType === "string" ? jsonBody.mimeType.split(";")[0].trim().toLowerCase() : "";
+    const mimeType = bodyMime && bodyMime !== "application/octet-stream" && bodyMime !== "application/json" ? bodyMime : headerMime && headerMime !== "application/octet-stream" && headerMime !== "application/json" ? headerMime : MIME_BY_EXT[ext] || "application/octet-stream";
     const fileId = `file_${Date.now().toString(36)}_${crypto2.randomBytes(5).toString("hex")}`;
     const folderParts = [
       scope,
@@ -11577,7 +11593,8 @@ fileController.get("/:id", requireAuth, async (req, res) => {
       });
     }
     const caller = req.authUser;
-    if (record.scope !== "avatar") {
+    const isSharedPublicAsset = record.scope === "avatar" || record.scope === "branding" || (record.orgId || "").toUpperCase() === "SYSTEM_BRANDING";
+    if (!isSharedPublicAsset) {
       const hasOrgAccess = canViewOrgPrivateData(caller, record.orgId);
       const taggedActivity = !hasOrgAccess && record.activityId ? activityRepository.findById(record.activityId) : void 0;
       const hasTaggedAccess = Boolean(taggedActivity && isUserTaggedInActivity(caller, taggedActivity));
@@ -11657,7 +11674,7 @@ fileController.delete("/:id", requireAuth, async (req, res) => {
     }
     const caller = req.authUser;
     const activeRole = getActiveSessionRole(caller);
-    const allowed = record.scope === "organization" ? isAdminRole(activeRole) : record.scope === "avatar" ? isAdminRole(activeRole) || record.uploadedBy === caller.id : canModifyOrgActivity(caller, record.orgId);
+    const allowed = record.scope === "organization" || record.scope === "branding" ? isAdminRole(activeRole) : record.scope === "avatar" ? isAdminRole(activeRole) || record.uploadedBy === caller.id : canModifyOrgActivity(caller, record.orgId);
     if (!allowed) {
       return res.status(403).json({
         timestamp: (/* @__PURE__ */ new Date()).toISOString(),
@@ -12577,7 +12594,7 @@ async function ensureBackendReady(options) {
   }
   const isServerless = Boolean(process.env.VERCEL);
   const now = Date.now();
-  const needsRefresh = !hasLoadedOnce || isServerless && now - lastLoadedAtMs > SERVERLESS_REFRESH_TTL_MS;
+  const needsRefresh = !hasLoadedOnce || Boolean(options?.forceRefresh) || isServerless && now - lastLoadedAtMs > SERVERLESS_REFRESH_TTL_MS;
   if (!needsRefresh) return;
   if (!inflightLoad) {
     inflightLoad = loadAllRepositoriesFromDatabase().catch((err) => {
@@ -12612,6 +12629,13 @@ function createApiApp(options) {
   });
   app2.use(applySecurityHeaders);
   app2.use(corsMiddleware);
+  app2.use("/api/files/upload", (req, res, next) => {
+    const ct = (req.headers["content-type"] || "").toLowerCase();
+    if (ct.includes("application/json")) {
+      return next();
+    }
+    return express2.raw({ type: () => true, limit: "16mb" })(req, res, next);
+  });
   app2.use(express2.json({ limit: "10mb" }));
   app2.use(express2.urlencoded({ extended: true, limit: "10mb" }));
   app2.get("/api/health", (_req, res) => {
@@ -12622,9 +12646,10 @@ function createApiApp(options) {
     });
   });
   if (options?.enableServerlessHydration) {
-    app2.use("/api", async (_req, res, next) => {
+    app2.use("/api", async (req, res, next) => {
       try {
-        await ensureBackendReady({ runSchemaSync: false });
+        const isMutating = ["POST", "PUT", "PATCH", "DELETE"].includes(req.method.toUpperCase());
+        await ensureBackendReady({ runSchemaSync: false, forceRefresh: isMutating });
         next();
       } catch (err) {
         return res.status(503).json({

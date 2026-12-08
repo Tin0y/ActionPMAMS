@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch, computed, onMounted, onUnmounted } from 'vue';
+import { ref, watch, computed, onMounted, onUnmounted, nextTick } from 'vue';
 import { 
   ModuleType, 
   SidebarTab, 
@@ -867,7 +867,7 @@ const toasts = ref<ToastMessage[]>([]);
 const addToast = (
   title: string,
   message?: string,
-  type: 'success' | 'info' | 'warning' = 'success'
+  type: 'success' | 'info' | 'warning' | 'danger' | 'error' = 'success'
 ) => {
   const cleanTitle = title.trim().toLowerCase().replace(/[^\w\s]/g, '');
   const cleanMsg = (message || '').trim().toLowerCase().replace(/[^\w\s]/g, '');

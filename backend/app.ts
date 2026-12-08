@@ -37,7 +37,7 @@ export async function loadAllRepositoriesFromDatabase(): Promise<void> {
   lastLoadedAtMs = Date.now();
 }
 
-export async function ensureBackendReady(options?: { runSchemaSync?: boolean }): Promise<void> {
+export async function ensureBackendReady(options?: { runSchemaSync?: boolean; forceRefresh?: boolean }): Promise<void> {
   assertValidDatabaseConfig();
 
   if (options?.runSchemaSync && !hasInitializedSchema) {
@@ -48,7 +48,9 @@ export async function ensureBackendReady(options?: { runSchemaSync?: boolean }):
   const isServerless = Boolean(process.env.VERCEL);
   const now = Date.now();
   const needsRefresh =
-    !hasLoadedOnce || (isServerless && now - lastLoadedAtMs > SERVERLESS_REFRESH_TTL_MS);
+    !hasLoadedOnce ||
+    Boolean(options?.forceRefresh) ||
+    (isServerless && now - lastLoadedAtMs > SERVERLESS_REFRESH_TTL_MS);
 
   if (!needsRefresh) return;
 
@@ -96,7 +98,16 @@ export function createApiApp(options?: { enableServerlessHydration?: boolean }):
   app.use(applySecurityHeaders);
   app.use(corsMiddleware);
 
-  // Parse JSON / URL-encoded payloads (skip raw binary upload routes cleanly)
+  // Parse raw binary uploads BEFORE any async hydration middleware so streams never drain prematurely
+  app.use('/api/files/upload', (req, res, next) => {
+    const ct = (req.headers['content-type'] || '').toLowerCase();
+    if (ct.includes('application/json')) {
+      return next();
+    }
+    return express.raw({ type: () => true, limit: '16mb' })(req, res, next);
+  });
+
+  // Parse JSON / URL-encoded payloads
   app.use(express.json({ limit: '10mb' }));
   app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
@@ -111,9 +122,10 @@ export function createApiApp(options?: { enableServerlessHydration?: boolean }):
 
   // Ensure PostgreSQL repositories are hydrated from Supabase before serving API routes
   if (options?.enableServerlessHydration) {
-    app.use('/api', async (_req, res, next) => {
+    app.use('/api', async (req, res, next) => {
       try {
-        await ensureBackendReady({ runSchemaSync: false });
+        const isMutating = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method.toUpperCase());
+        await ensureBackendReady({ runSchemaSync: false, forceRefresh: isMutating });
         next();
       } catch (err: any) {
         return res.status(503).json({

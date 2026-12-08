@@ -357,7 +357,28 @@ async function syncOptionMutation(url: string, init: RequestInit): Promise<void>
       isOptionsBackendSynced.value = true;
       return;
     }
-    if (res.status === 404 || res.status === 502 || res.status === 503) {
+    if (res.status === 404) {
+      // On single-item PUT 404, try creating/upserting via POST /api/options in case a newly seeded option isn't yet in DB
+      if ((init.method || '').toUpperCase() === 'PUT' && url.startsWith('/api/options/') && init.body) {
+        const upsertRes = await fetch('/api/options', {
+          method: 'POST',
+          credentials: 'include',
+          headers: init.headers || { 'Content-Type': 'application/json' },
+          body: init.body
+        });
+        if (upsertRes.ok) {
+          isOptionsBackendSynced.value = true;
+          return;
+        }
+        if (upsertRes.status !== 404 && upsertRes.status !== 502 && upsertRes.status !== 503) {
+          const errData = await upsertRes.json().catch(() => ({}));
+          throw new Error(errData?.error || errData?.message || `Request failed (${upsertRes.status})`);
+        }
+      }
+      isOptionsBackendSynced.value = false;
+      return;
+    }
+    if (res.status === 502 || res.status === 503) {
       isOptionsBackendSynced.value = false;
       return;
     }

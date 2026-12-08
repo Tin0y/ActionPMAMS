@@ -8,7 +8,7 @@ export interface StoredFileRecord {
   fileName: string;
   mimeType: string;
   fileSize: number;
-  scope: 'organization' | 'dad' | 'accomplishment' | 'avatar';
+  scope: 'organization' | 'dad' | 'accomplishment' | 'avatar' | 'branding';
   orgId: string | null;
   activityId: string | null;
   uploadedBy: string | null;
@@ -28,7 +28,7 @@ export class FileRepository {
     fileName: string;
     mimeType: string;
     fileSize: number;
-    scope: 'organization' | 'dad' | 'accomplishment' | 'avatar';
+    scope: 'organization' | 'dad' | 'accomplishment' | 'avatar' | 'branding';
     orgId?: string | null;
     activityId?: string | null;
     uploadedBy?: string | null;

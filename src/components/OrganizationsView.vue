@@ -860,6 +860,8 @@ const handleSaveOrg = async () => {
   const target = organizationsList.value.find(o => o.id === managingOrg.value?.id);
   if (target) {
     target.name = managingOrg.value.name;
+    target.type = managingOrg.value.type;
+    target.organizationType = managingOrg.value.type;
     target.logo = managingOrg.value.logo;
     target.registeredNumber = managingOrg.value.registeredNumber;
     target.dateOfApplication = managingOrg.value.dateOfApplication;

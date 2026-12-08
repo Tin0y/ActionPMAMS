@@ -5,7 +5,7 @@ export interface ToastMessage {
   id: string;
   title: string;
   message?: string;
-  type?: 'success' | 'info' | 'warning' | 'danger';
+  type?: 'success' | 'info' | 'warning' | 'danger' | 'error';
 }
 
 const props = defineProps<{
@@ -28,7 +28,7 @@ const emit = defineEmits<{
           ? 'border-blue-200 text-blue-900 bg-blue-50/95'
           : toast.type === 'warning'
           ? 'border-amber-200 text-amber-900 bg-amber-50/95'
-          : toast.type === 'danger'
+          : toast.type === 'danger' || toast.type === 'error'
           ? 'border-rose-200 text-rose-900 bg-rose-50/95'
           : 'border-emerald-200 text-emerald-900 bg-emerald-50/95'
       ]"
@@ -36,7 +36,7 @@ const emit = defineEmits<{
       <div class="shrink-0 mt-0.5">
         <Info v-if="toast.type === 'info'" class="w-5 h-5 text-blue-600" />
         <AlertTriangle v-else-if="toast.type === 'warning'" class="w-5 h-5 text-amber-600" />
-        <AlertCircle v-else-if="toast.type === 'danger'" class="w-5 h-5 text-rose-600" />
+        <AlertCircle v-else-if="toast.type === 'danger' || toast.type === 'error'" class="w-5 h-5 text-rose-600" />
         <CheckCircle2 v-else class="w-5 h-5 text-emerald-600" />
       </div>
 

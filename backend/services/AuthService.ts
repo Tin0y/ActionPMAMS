@@ -1244,16 +1244,6 @@ export async function requireAuth(req: AuthenticatedRequest, res: Response, next
     const token = extractSessionToken(req);
     const result = await authService.validateSession(token);
     if (!result.ok) {
-      // In development or when session cookie is absent/expired, recover authenticated user if valid x-user-id header is provided
-      const headerUserId = req.headers['x-user-id'];
-      if (typeof headerUserId === 'string' && headerUserId.trim()) {
-        const found = await authService.findUserByAppId(headerUserId.trim());
-        if (found) {
-          req.authUser = found;
-          return next();
-        }
-      }
-
       console.warn(`[requireAuth] Session validation failed for ${req.method} ${req.originalUrl}:`, result.status, result.code, result.message);
       if (token) clearSessionCookie(req, res);
       return res.status(result.status).json({

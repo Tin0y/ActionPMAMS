@@ -106,7 +106,7 @@ const setUploadBanner = (text: string, type: 'success' | 'error') => {
   uploadMessage.value = { text, type };
   uploadMessageTimer = setTimeout(() => {
     uploadMessage.value = null;
-  }, 3500);
+  }, type === 'error' ? 7500 : 3500);
 };
 
 // Profile Form State
@@ -494,23 +494,48 @@ const handleCancelCrop = () => {
   isCropperOpen.value = false;
 };
 
-const handleOpenAdjustExisting = () => {
+const handleOpenAdjustExisting = async () => {
   if (!hasCustomAvatar.value) return;
-  const img = new Image();
-  img.crossOrigin = 'anonymous';
-  img.onload = () => {
-    cropSourceImage.value = img;
-    zoom.value = 1.0;
-    rotation.value = 0;
-    panX.value = 0;
-    panY.value = 0;
-    isCropperOpen.value = true;
-    setTimeout(drawCropperCanvas, 50);
-  };
-  img.onerror = () => {
-    setUploadBanner('Could not load existing profile photo for adjustment.', 'error');
-  };
-  img.src = avatarPreview.value;
+  const srcUrl = avatarPreview.value;
+  let objectUrlToRevoke: string | null = null;
+  try {
+    let imageSrc = srcUrl;
+    if (srcUrl.startsWith('/api/files/') || /^https?:\/\//i.test(srcUrl)) {
+      const res = await fetch(srcUrl, { credentials: 'include' });
+      if (!res.ok) {
+        throw new Error(`Could not load existing profile photo (HTTP ${res.status}).`);
+      }
+      const blob = await res.blob();
+      objectUrlToRevoke = URL.createObjectURL(blob);
+      imageSrc = objectUrlToRevoke;
+    }
+
+    const img = new Image();
+    img.onload = () => {
+      if (objectUrlToRevoke) {
+        URL.revokeObjectURL(objectUrlToRevoke);
+      }
+      cropSourceImage.value = img;
+      zoom.value = 1.0;
+      rotation.value = 0;
+      panX.value = 0;
+      panY.value = 0;
+      isCropperOpen.value = true;
+      setTimeout(drawCropperCanvas, 50);
+    };
+    img.onerror = () => {
+      if (objectUrlToRevoke) {
+        URL.revokeObjectURL(objectUrlToRevoke);
+      }
+      setUploadBanner('Could not load existing profile photo for adjustment.', 'error');
+    };
+    img.src = imageSrc;
+  } catch (err: any) {
+    if (objectUrlToRevoke) {
+      URL.revokeObjectURL(objectUrlToRevoke);
+    }
+    setUploadBanner(err?.message || 'Could not load existing profile photo for adjustment.', 'error');
+  }
 };
 
 const handleAvatarFileChange = (e: Event) => {

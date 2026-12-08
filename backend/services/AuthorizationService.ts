@@ -712,16 +712,24 @@ export function enforceGenericActivityWritePolicy(
     };
   }
 
+  const existingIsDeferred = Boolean(
+    existing.workflowStatus === 'DEFERRED' ||
+    existing.approvalStatus === 'Deferred' ||
+    existing.status === 'Deferred'
+  );
+  const existingAccompDone = Boolean(existing.accomplishmentForm?.isCompleted);
   const existingDadDone = Boolean(existing.designForm?.isCompleted);
+
+  const canReviseDad = existingIsDeferred && !existingAccompDone;
   const nextDesignForm =
-    existingDadDone && !callerIsAdmin
+    existingDadDone && !callerIsAdmin && !canReviseDad
       ? existing.designForm
       : (incoming.designForm !== undefined ? incoming.designForm : existing.designForm);
   const nextDadDone = Boolean(nextDesignForm?.isCompleted);
 
-  const existingAccompDone = Boolean(existing.accomplishmentForm?.isCompleted);
+  const canReviseAccomp = existingIsDeferred && existingAccompDone;
   const nextAccompForm =
-    existingAccompDone && !callerIsAdmin
+    existingAccompDone && !callerIsAdmin && !canReviseAccomp
       ? existing.accomplishmentForm
       : (incoming.accomplishmentForm !== undefined ? incoming.accomplishmentForm : existing.accomplishmentForm);
   const nextAccompDone = Boolean(nextAccompForm?.isCompleted);

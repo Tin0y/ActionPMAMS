@@ -17,7 +17,8 @@ import {
   convertInchesToTwip
 } from 'docx';
 import { Activity, ActivityAccomplishmentForm } from '../types';
-import { getMsunHeaderBytes, getMsunFooterBytes } from './msunHeaderFooter';
+import { getMsunHeaderDocxImage, getMsunFooterDocxImage } from './msunHeaderFooter';
+import { getCampusCode } from '../services/optionsService';
 import { getAttachmentName, getAttachmentUrl } from '../services/fileService';
 import { fetchImageForDocx, isImageAttachment } from './docxImageHelper';
 import {
@@ -40,7 +41,8 @@ export function getAccomplishmentControlNo(
   }
   const org = resolveControlNumberOrg(activity);
   const year = resolveControlNumberYear(activity);
-  return `MSUN-${org}-ACRPT-_____-${year}-REV___`;
+  const campus = getCampusCode();
+  return `${campus}-${org}-ACRPT-_____-${year}-REV___`;
 }
 
 /**
@@ -206,33 +208,35 @@ The activity resulted in increased interaction, collaboration, and camaraderie a
   const recordedByName = recordedSig.name;
   const recordedByTitle = recordedSig.position;
 
-  // Fetch Institutional Header and Footer image bytes
-  const headerBytes = await getMsunHeaderBytes();
-  const footerBytes = await getMsunFooterBytes();
+  // Fetch Institutional Header and Footer image normalized for Word (.docx)
+  const [headerImg, footerImg] = await Promise.all([
+    getMsunHeaderDocxImage(660, 141),
+    getMsunFooterDocxImage(660, 76)
+  ]);
 
-  const headerChildren: (Paragraph | Table)[] = headerBytes.length > 0 ? [
+  const headerChildren: (Paragraph | Table)[] = headerImg && headerImg.data.length > 0 ? [
     new Paragraph({
       alignment: AlignmentType.CENTER,
       spacing: { before: 0, after: 80 },
       children: [
         new ImageRun({
-          data: headerBytes,
+          data: headerImg.data,
           transformation: { width: 660, height: 141 },
-          type: 'png'
+          type: headerImg.type
         })
       ]
     })
   ] : [];
 
-  const footerChildren: (Paragraph | Table)[] = footerBytes.length > 0 ? [
+  const footerChildren: (Paragraph | Table)[] = footerImg && footerImg.data.length > 0 ? [
     new Paragraph({
       alignment: AlignmentType.CENTER,
       spacing: { before: 60, after: 0 },
       children: [
         new ImageRun({
-          data: footerBytes,
+          data: footerImg.data,
           transformation: { width: 660, height: 76 },
-          type: 'png'
+          type: footerImg.type
         })
       ]
     })

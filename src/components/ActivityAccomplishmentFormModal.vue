@@ -78,8 +78,18 @@ const dynamicRatings = getOptionLabelsByCategory('rating');
 const dynamicBudgetSources = getOptionLabelsByCategory('fund_source');
 const dynamicFiscalYears = getOptionLabelsByCategory('fiscal_year');
 
+const isDeferredForRevision = computed<boolean>(() => {
+  const act = props.activity;
+  if (!act) return false;
+  return (
+    act.workflowStatus === 'DEFERRED' ||
+    act.approvalStatus === 'Deferred' ||
+    act.status === 'Deferred'
+  );
+});
+
 const isSubmittedLocked = computed<boolean>(() => {
-  return Boolean(props.activity?.accomplishmentForm?.isCompleted);
+  return Boolean(props.activity?.accomplishmentForm?.isCompleted) && !isDeferredForRevision.value;
 });
 
 const isEditable = computed<boolean>(() => {

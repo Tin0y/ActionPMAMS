@@ -21,7 +21,7 @@ export interface DadSignatoryRow {
   right?: DadSignatoryBlock;
 }
 
-function getLiveUserAccounts(): UserAccount[] {
+function getSyncedUserAccounts(): UserAccount[] {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       const raw = window.localStorage.getItem('msun_user_accounts');
@@ -31,7 +31,12 @@ function getLiveUserAccounts(): UserAccount[] {
       }
     }
   } catch {}
-  return INITIAL_USER_ACCOUNTS;
+  return [];
+}
+
+function getLiveUserAccounts(): UserAccount[] {
+  const synced = getSyncedUserAccounts();
+  return synced.length > 0 ? synced : INITIAL_USER_ACCOUNTS;
 }
 
 function getLiveOrganizations(): StudentOrganization[] {
@@ -130,24 +135,28 @@ export function resolveDadAdviserSignatory(
     return match ? extractUserFullName(match) : '';
   };
 
-  const liveUsers = getLiveUserAccounts();
-  let adviserName = findAdviserInAccounts(liveUsers);
+  // 1. Check live organizations first (populated directly from PostgreSQL by OrganizationController for ALL users)
+  let adviserName = '';
+  const liveOrgs = getLiveOrganizations();
+  const matchedLiveOrg = liveOrgs.find(
+    (o) =>
+      matchesActivityOrg(o.id, rawOrgId, orgAcronym) ||
+      matchesActivityOrg(o.acronym, rawOrgId, orgAcronym)
+  );
+  if (matchedLiveOrg?.facultyAdviser && matchedLiveOrg.facultyAdviser.trim().toLowerCase() !== 'faculty adviser') {
+    adviserName = cleanPersonName(matchedLiveOrg.facultyAdviser);
+  }
 
-  // 2. Check live organizations (populated directly from PostgreSQL by OrganizationController)
+  // 2. Check synced live user accounts (populated for admins or local cache)
   if (!adviserName) {
-    const liveOrgs = getLiveOrganizations();
-    const matchedLiveOrg = liveOrgs.find(
-      (o) =>
-        matchesActivityOrg(o.id, rawOrgId, orgAcronym) ||
-        matchesActivityOrg(o.acronym, rawOrgId, orgAcronym)
-    );
-    if (matchedLiveOrg?.facultyAdviser) {
-      adviserName = cleanPersonName(matchedLiveOrg.facultyAdviser);
+    const syncedUsers = getSyncedUserAccounts();
+    if (syncedUsers.length > 0) {
+      adviserName = findAdviserInAccounts(syncedUsers);
     }
   }
 
   // 3. Fallback to initial seed accounts & organizations
-  if (!adviserName && liveUsers !== INITIAL_USER_ACCOUNTS) {
+  if (!adviserName) {
     adviserName = findAdviserInAccounts(INITIAL_USER_ACCOUNTS);
   }
   if (!adviserName) {
@@ -208,22 +217,28 @@ export function resolveDadDeanSignatory(
     return match ? extractUserFullName(match) : '';
   };
 
-  const liveUsers = getLiveUserAccounts();
-  let deanName = findDeanInAccounts(liveUsers);
+  // 1. Check live organizations first (populated directly from PostgreSQL by OrganizationController for ALL users)
+  let deanName = '';
+  const liveOrgs = getLiveOrganizations();
+  const matchedLiveOrg = liveOrgs.find(
+    (o) =>
+      matchesActivityOrg(o.id, rawOrgId, orgAcronym) ||
+      matchesActivityOrg(o.acronym, rawOrgId, orgAcronym)
+  );
+  if (matchedLiveOrg?.collegeDean) {
+    deanName = cleanPersonName(matchedLiveOrg.collegeDean);
+  }
 
+  // 2. Check synced live user accounts
   if (!deanName) {
-    const liveOrgs = getLiveOrganizations();
-    const matchedLiveOrg = liveOrgs.find(
-      (o) =>
-        matchesActivityOrg(o.id, rawOrgId, orgAcronym) ||
-        matchesActivityOrg(o.acronym, rawOrgId, orgAcronym)
-    );
-    if (matchedLiveOrg?.collegeDean) {
-      deanName = cleanPersonName(matchedLiveOrg.collegeDean);
+    const syncedUsers = getSyncedUserAccounts();
+    if (syncedUsers.length > 0) {
+      deanName = findDeanInAccounts(syncedUsers);
     }
   }
 
-  if (!deanName && liveUsers !== INITIAL_USER_ACCOUNTS) {
+  // 3. Fallback to seed accounts
+  if (!deanName) {
     deanName = findDeanInAccounts(INITIAL_USER_ACCOUNTS);
   }
 

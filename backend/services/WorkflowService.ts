@@ -398,8 +398,9 @@ export class WorkflowService {
       effectiveUser.role === 'ROLE_ADMIN' ||
       effectiveUser.role === 'System Administrator';
 
-    // Direct organization rejection for Action Plan activities (no routing required)
-    if (isActionPlan || isOrgOfficerForOrg) {
+    // Direct organization rejection ONLY for pre-DAD Action Plan triage items.
+    // Once a DAD form has been submitted, formal approvers (Adviser, Dean, OSD, OVCSAS) handle stage rejections below.
+    if (!activity.designForm?.isCompleted && (isActionPlan || isOrgOfficerForOrg)) {
       if (!isOrgOfficerForOrg && !callerIsAdmin) {
         return {
           success: false,

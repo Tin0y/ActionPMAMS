@@ -242,6 +242,13 @@ export class ApiService {
         }
       }
 
+      if ((res.status === 400 || res.status === 401 || res.status === 403 || res.status === 409) && res.headers.get('content-type')?.includes('application/json')) {
+        const data = await res.json().catch(() => ({}));
+        if (data.message) {
+          return { success: false, message: data.message };
+        }
+      }
+
       return await clientBatchSaveActivities(activities);
     } catch {
       return await clientBatchSaveActivities(activities);
@@ -310,6 +317,13 @@ export class ApiService {
         if (data.success && data.data) {
           syncActivityToLocalStorage(data.data);
           return { success: true, activity: data.data, message: data.message };
+        }
+      }
+
+      if ((res.status === 400 || res.status === 401 || res.status === 403 || res.status === 409) && res.headers.get('content-type')?.includes('application/json')) {
+        const data = await res.json().catch(() => ({}));
+        if (data.message) {
+          return { success: false, message: data.message };
         }
       }
 
@@ -421,6 +435,13 @@ export class ApiService {
         if (data.success && data.data) {
           syncActivityToLocalStorage(data.data);
           return { success: true, activity: data.data, message: data.message };
+        }
+      }
+
+      if ((res.status === 400 || res.status === 401 || res.status === 403 || res.status === 409) && res.headers.get('content-type')?.includes('application/json')) {
+        const data = await res.json().catch(() => ({}));
+        if (data.message) {
+          return { success: false, message: data.message };
         }
       }
 

@@ -126,12 +126,12 @@ onMounted(() => {
     .then(() => refreshTemplatesAndFiscalYears())
     .catch(() => {});
   window.addEventListener('apmams:templates-updated', refreshTemplatesAndFiscalYears);
-  window.addEventListener('apmams:fiscal-years-updated', refreshTemplatesAndFiscalYears);
+  window.addEventListener('msun-fiscal-years-updated', refreshTemplatesAndFiscalYears);
 });
 
 onUnmounted(() => {
   window.removeEventListener('apmams:templates-updated', refreshTemplatesAndFiscalYears);
-  window.removeEventListener('apmams:fiscal-years-updated', refreshTemplatesAndFiscalYears);
+  window.removeEventListener('msun-fiscal-years-updated', refreshTemplatesAndFiscalYears);
 });
 
 // Venue Reservations Inspection Modal (Section 9)
@@ -567,7 +567,7 @@ const handleUploadDocumentBanner = async (e: Event, kind: 'header' | 'footer') =
       },
       async () => {
         const uploaded = await uploadStoredFile(file, {
-          scope: 'organization',
+          scope: 'branding',
           orgId: 'SYSTEM_BRANDING'
         });
         await saveSystemSetting(

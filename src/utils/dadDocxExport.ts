@@ -18,7 +18,7 @@ import {
 } from 'docx';
 import { Activity, ActivityDesignForm } from '../types';
 import { isCollegeOrg } from '../data/initialData';
-import { getMsunHeaderBytes, getMsunFooterBytes } from './msunHeaderFooter';
+import { getMsunHeaderDocxImage, getMsunFooterDocxImage } from './msunHeaderFooter';
 import { systemOptions } from '../services/optionsService';
 import { resolveDadSignatoryRows, resolveDadOrgAcronym, getDadControlNo, resolveDadPoeLine } from './dadSignatories';
 
@@ -357,32 +357,34 @@ export async function generateDadDocxBlob(
   // -------------------------------------------------------------
   // BUILD WORD DOCUMENT HEADER & FOOTER (PICTURE 1 & PICTURE 2)
   // -------------------------------------------------------------
-  const headerBytes = await getMsunHeaderBytes();
-  const footerBytes = await getMsunFooterBytes();
+  const [headerImg, footerImg] = await Promise.all([
+    getMsunHeaderDocxImage(590, 126),
+    getMsunFooterDocxImage(590, 68)
+  ]);
 
-  const headerChildren: (Paragraph | Table)[] = headerBytes.length > 0 ? [
+  const headerChildren: (Paragraph | Table)[] = headerImg && headerImg.data.length > 0 ? [
     new Paragraph({
       alignment: AlignmentType.CENTER,
       spacing: { before: 0, after: 20 },
       children: [
         new ImageRun({
-          data: headerBytes,
+          data: headerImg.data,
           transformation: { width: 590, height: 126 },
-          type: 'png'
+          type: headerImg.type
         })
       ]
     })
   ] : [];
 
-  const footerChildren: (Paragraph | Table)[] = footerBytes.length > 0 ? [
+  const footerChildren: (Paragraph | Table)[] = footerImg && footerImg.data.length > 0 ? [
     new Paragraph({
       alignment: AlignmentType.CENTER,
       spacing: { before: 80, after: 0 },
       children: [
         new ImageRun({
-          data: footerBytes,
+          data: footerImg.data,
           transformation: { width: 590, height: 68 },
-          type: 'png'
+          type: footerImg.type
         })
       ]
     })

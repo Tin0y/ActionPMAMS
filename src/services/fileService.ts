@@ -1,6 +1,6 @@
 import { StoredFileRef } from '../types';
 
-export type FileUploadScope = 'organization' | 'dad' | 'accomplishment' | 'avatar';
+export type FileUploadScope = 'organization' | 'dad' | 'accomplishment' | 'avatar' | 'branding';
 
 export interface UploadedStoredFile extends StoredFileRef {
   id: string;
@@ -48,9 +48,10 @@ function inferTypeLabel(fileName: string): string {
 }
 
 /**
- * Upload a file directly to the backend /api/files/upload endpoint (Supabase Storage
- * or PostgreSQL fallback). Falls back to a local Data URL only when running in
- * static offline mode without a backend server.
+ * Upload a file to the backend /api/files/upload endpoint (Supabase Storage
+ * or PostgreSQL fallback) using a JSON base64 envelope so Vercel Serverless Functions
+ * and Express always receive the full payload reliably without raw stream loss.
+ * Falls back to a local Data URL only when running in static offline mode.
  */
 export async function uploadStoredFile(
   file: File,
@@ -60,6 +61,13 @@ export async function uploadStoredFile(
     activityId?: string;
   }
 ): Promise<UploadedStoredFile> {
+  // Vercel Serverless Functions enforce a hard 4.5 MB HTTP request body limit.
+  // Base64 expands payloads by ~33%, so files > 3.2 MB exceed the 4.5 MB wire cap.
+  const MAX_SERVERLESS_JSON_BYTES = 3.2 * 1024 * 1024;
+  if (file.size > 15 * 1024 * 1024) {
+    throw new Error('File exceeds the maximum allowed upload size of 15 MB.');
+  }
+
   const params = new URLSearchParams({
     scope: options.scope,
     fileName: file.name
@@ -68,14 +76,36 @@ export async function uploadStoredFile(
   if (options.activityId) params.set('activityId', options.activityId);
 
   try {
-    const res = await fetch(`/api/files/upload?${params.toString()}`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: {
-        'Content-Type': file.type || 'application/octet-stream'
-      },
-      body: file
-    });
+    let res: Response;
+    if (file.size <= MAX_SERVERLESS_JSON_BYTES) {
+      const dataUrl = await readFileAsDataUrl(file);
+      const commaIdx = dataUrl.indexOf(',');
+      const dataBase64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+      res = await fetch(`/api/files/upload?${params.toString()}`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          scope: options.scope,
+          fileName: file.name,
+          mimeType: file.type || 'application/octet-stream',
+          orgId: options.orgId || '',
+          activityId: options.activityId || '',
+          dataBase64
+        })
+      });
+    } else {
+      res = await fetch(`/api/files/upload?${params.toString()}`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': file.type || 'application/octet-stream'
+        },
+        body: file
+      });
+    }
 
     if (res.ok) {
       const json = await res.json();
@@ -95,6 +125,10 @@ export async function uploadStoredFile(
         storagePath: d.storagePath,
         storageProvider: d.storageProvider || 'supabase'
       };
+    }
+
+    if (res.status === 413) {
+      throw new Error('File is too large for upload (maximum ~3 MB on cloud hosting). Please compress the file and try again.');
     }
 
     // Only fall back to local Data URL when backend file endpoint does not exist (static hosting)

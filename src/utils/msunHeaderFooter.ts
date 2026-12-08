@@ -4,6 +4,7 @@
  * public/msun-header.png and public/msun-footer.png.
  */
 import { getDocumentHeaderUrl, getDocumentFooterUrl } from '../services/optionsService';
+import { fetchImageForDocx, type DocxImagePayload } from './docxImageHelper';
 
 const getOrigin = () => {
   if (typeof window !== 'undefined' && window.location && window.location.origin) {
@@ -34,7 +35,9 @@ export const MSUN_FOOTER_IMG = `${getOrigin()}/msun-footer.png`;
 
 async function fetchImageBytes(url: string, fallbackPath: string): Promise<Uint8Array> {
   try {
-    const res = await fetch(url);
+    const res = await fetch(url, {
+      credentials: url.startsWith('data:') || url.startsWith('blob:') ? 'omit' : 'include'
+    });
     if (res.ok) {
       const buf = await res.arrayBuffer();
       return new Uint8Array(buf);
@@ -50,6 +53,24 @@ async function fetchImageBytes(url: string, fallbackPath: string): Promise<Uint8
     console.error(`Failed to fetch fallback asset (${fallbackPath}):`, err);
     return new Uint8Array();
   }
+}
+
+/**
+ * Helper to fetch header PNG/JPG/WebP image normalized for Word (.docx) ImageRun.
+ */
+export async function getMsunHeaderDocxImage(maxWidth = 660, maxHeight = 141): Promise<DocxImagePayload | null> {
+  const primary = await fetchImageForDocx(getMsunHeaderUrl(), maxWidth, maxHeight);
+  if (primary && primary.data.length > 0) return primary;
+  return fetchImageForDocx(`${getOrigin()}/msun-header.png`, maxWidth, maxHeight);
+}
+
+/**
+ * Helper to fetch footer PNG/JPG/WebP image normalized for Word (.docx) ImageRun.
+ */
+export async function getMsunFooterDocxImage(maxWidth = 660, maxHeight = 76): Promise<DocxImagePayload | null> {
+  const primary = await fetchImageForDocx(getMsunFooterUrl(), maxWidth, maxHeight);
+  if (primary && primary.data.length > 0) return primary;
+  return fetchImageForDocx(`${getOrigin()}/msun-footer.png`, maxWidth, maxHeight);
 }
 
 /**

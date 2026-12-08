@@ -102,7 +102,18 @@ const emit = defineEmits<{
   (e: 'saveDraft', form: ActivityDesignForm): void;
 }>();
 
-const isSubmittedLocked = computed(() => Boolean(props.activity?.designForm?.isCompleted));
+const isDeferredForRevision = computed(() => {
+  const act = props.activity;
+  if (!act || act.accomplishmentForm?.isCompleted) return false;
+  return (
+    act.workflowStatus === 'DEFERRED' ||
+    act.approvalStatus === 'Deferred' ||
+    act.status === 'Deferred'
+  );
+});
+const isSubmittedLocked = computed(() =>
+  Boolean(props.activity?.designForm?.isCompleted) && !isDeferredForRevision.value
+);
 const isFormReadOnly = computed(() => Boolean(props.readOnly || isSubmittedLocked.value));
 
 const currentStep = ref(1);

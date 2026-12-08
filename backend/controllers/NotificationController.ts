@@ -35,6 +35,12 @@ const sseClients: Map<string, SSEClient> = new Map();
 notificationController.get('/stream', (req: AuthenticatedRequest, res: Response) => {
   if (rejectImpersonationAttempt(req, res)) return;
 
+  // Vercel Serverless Functions cannot hold persistent SSE streams across lambdas;
+  // exit immediately so clients switch cleanly to periodic /api/notifications polling without 504 timeouts.
+  if (process.env.VERCEL) {
+    return res.status(204).end();
+  }
+
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',
     'Cache-Control': 'no-cache, no-transform',

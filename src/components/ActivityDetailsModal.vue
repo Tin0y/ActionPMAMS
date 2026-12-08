@@ -371,14 +371,46 @@ const org = computed(() => {
   return ORGANIZATIONS.find((o) => o.id === props.activity?.orgId);
 });
 
+const isActivityDeferred = (act?: Activity | null): boolean =>
+  Boolean(
+    act &&
+    (act.workflowStatus === 'DEFERRED' || act.approvalStatus === 'Deferred' || act.status === 'Deferred')
+  );
+
 const handleSaveDesignForm = (form: ActivityDesignForm) => {
   if (!props.activity) return;
-  if (props.activity.designForm?.isCompleted) {
+  const deferredForDadRevision =
+    isActivityDeferred(props.activity) && !props.activity.accomplishmentForm?.isCompleted;
+  if (props.activity.designForm?.isCompleted && !deferredForDadRevision) {
     emit(
       'showToast',
       'DAD Form Locked 🔒',
       'The Detailed Activity Design (DAD) form has already been submitted and cannot be edited.',
       'warning'
+    );
+    return;
+  }
+
+  // If revising a previously deferred DAD, save the updated form without overwriting the active deferred stage
+  if (props.activity.designForm?.isCompleted && deferredForDadRevision) {
+    const resolvedTitle = form.activityTitle?.trim() || props.activity.title;
+    const revised: Activity = {
+      ...props.activity,
+      title: resolvedTitle,
+      programActivity: form.activityTitle?.trim() || props.activity.programActivity || props.activity.title,
+      designForm: {
+        ...form,
+        isCompleted: true,
+        submittedDate: props.activity.designForm?.submittedDate || new Date().toISOString().split('T')[0],
+        submittedBy: props.activity.designForm?.submittedBy || props.currentUser?.name || props.activity.proposedBy
+      }
+    };
+    emit('updateActivity', revised);
+    emit(
+      'showToast',
+      'DAD Revisions Saved',
+      `Updated the Detailed Activity Design for "${resolvedTitle}". You may now click Resubmit when ready.`,
+      'success'
     );
     return;
   }
@@ -466,7 +498,9 @@ const handleSaveDesignForm = (form: ActivityDesignForm) => {
 
 const handleSaveDesignDraft = (form: ActivityDesignForm) => {
   if (!props.activity) return;
-  if (props.activity.designForm?.isCompleted) {
+  const deferredForDadRevision =
+    isActivityDeferred(props.activity) && !props.activity.accomplishmentForm?.isCompleted;
+  if (props.activity.designForm?.isCompleted && !deferredForDadRevision) {
     emit(
       'showToast',
       'DAD Form Locked 🔒',
@@ -506,12 +540,33 @@ const handleOpenAccomplishmentForm = () => {
 
 const handleSaveAccomplishmentForm = (form: ActivityAccomplishmentForm) => {
   if (!props.activity) return;
-  if (props.activity.accomplishmentForm?.isCompleted) {
+  const deferredForAccompRevision = isActivityDeferred(props.activity);
+  if (props.activity.accomplishmentForm?.isCompleted && !deferredForAccompRevision) {
     emit(
       'showToast',
       'Accomplishment Report Locked 🔒',
       'The Accomplishment Report has already been submitted and cannot be edited.',
       'warning'
+    );
+    return;
+  }
+
+  if (props.activity.accomplishmentForm?.isCompleted && deferredForAccompRevision) {
+    const revised: Activity = {
+      ...props.activity,
+      accomplishmentForm: {
+        ...form,
+        isCompleted: true,
+        submittedDate: props.activity.accomplishmentForm?.submittedDate || new Date().toISOString().split('T')[0],
+        submittedBy: props.activity.accomplishmentForm?.submittedBy || props.currentUser?.name || props.activity.proposedBy
+      }
+    };
+    emit('updateActivity', revised);
+    emit(
+      'showToast',
+      'Accomplishment Revisions Saved',
+      `Updated the Accomplishment Report for "${props.activity.title}". You may now click Resubmit when ready.`,
+      'success'
     );
     return;
   }

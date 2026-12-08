@@ -8,7 +8,7 @@ interface LoadedImageAsset {
   height: number;
 }
 
-const imageAssetCache = new Map<string, LoadedImageAsset | null>();
+const imageAssetCache = new Map<string, LoadedImageAsset>();
 
 async function loadImageAsDataUrl(src: string): Promise<LoadedImageAsset | null> {
   if (!src) return null;
@@ -16,19 +16,31 @@ async function loadImageAsDataUrl(src: string): Promise<LoadedImageAsset | null>
     return imageAssetCache.get(src) ?? null;
   }
 
+  let objectUrlToRevoke: string | null = null;
   try {
+    let loadSrc = src;
+    if (!src.startsWith('data:') && !src.startsWith('blob:')) {
+      const res = await fetch(src, { credentials: 'include' });
+      if (!res.ok) {
+        console.warn('[htmlToPdfDownload] Banner image fetch failed:', src, res.status);
+        return null;
+      }
+      const blob = await res.blob();
+      if (!blob || blob.size === 0) return null;
+      objectUrlToRevoke = URL.createObjectURL(blob);
+      loadSrc = objectUrlToRevoke;
+    }
+
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image();
-      el.crossOrigin = 'anonymous';
       el.onload = () => resolve(el);
       el.onerror = (err) => reject(err);
-      el.src = src;
+      el.src = loadSrc;
     });
 
     const width = img.naturalWidth || img.width;
     const height = img.naturalHeight || img.height;
     if (!width || !height) {
-      imageAssetCache.set(src, null);
       return null;
     }
 
@@ -37,7 +49,6 @@ async function loadImageAsDataUrl(src: string): Promise<LoadedImageAsset | null>
     canvas.height = height;
     const ctx = canvas.getContext('2d');
     if (!ctx) {
-      imageAssetCache.set(src, null);
       return null;
     }
     ctx.drawImage(img, 0, 0);
@@ -50,8 +61,11 @@ async function loadImageAsDataUrl(src: string): Promise<LoadedImageAsset | null>
     return asset;
   } catch (err) {
     console.warn('[htmlToPdfDownload] Unable to load banner image:', src, err);
-    imageAssetCache.set(src, null);
     return null;
+  } finally {
+    if (objectUrlToRevoke) {
+      URL.revokeObjectURL(objectUrlToRevoke);
+    }
   }
 }
 

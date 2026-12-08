@@ -272,14 +272,8 @@ activityController.post('/confirm-plan', requireAuth, async (req: AuthenticatedR
       return res.status(400).json({ success: false, message: 'Missing organization identifier (orgId)' });
     }
 
-    // Role isolation: Only org officer of that org or SysAd can confirm
-    const activeRole = normalizeOfficialRole(caller.activeRole || caller.role);
-    const callerRoles = (caller.roles || []).map(r => normalizeOfficialRole(r));
-    const isSysAdmin = activeRole === 'ROLE_ADMIN' || callerRoles.includes('ROLE_ADMIN');
-    const isOrgOfficer = (activeRole === 'ROLE_ORGANIZATION' || callerRoles.includes('ROLE_ORGANIZATION')) &&
-      isSameOrg(caller.orgId, orgId);
-
-    if (!isSysAdmin && !isOrgOfficer) {
+    // Role isolation: Only authorized officers of that org (primary or additional) or SysAd can confirm
+    if (!canModifyOrgActivity(caller, orgId)) {
       return res.status(403).json({
         timestamp: new Date().toISOString(),
         status: 403,
