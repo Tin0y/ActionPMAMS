@@ -12696,7 +12696,11 @@ function createApiApp(options) {
     app2.use("/api", async (req, res, next) => {
       try {
         const path = req.path || "";
-        const isDirectDbRoute = path.startsWith("/auth") || path.startsWith("/files") || path.startsWith("/notifications") || path === "/health";
+        if (path.startsWith("/auth") || path === "/health") {
+          assertValidDatabaseConfig();
+          return next();
+        }
+        const isDirectDbRoute = path.startsWith("/files") || path.startsWith("/notifications");
         const isMutating = !isDirectDbRoute && ["POST", "PUT", "PATCH", "DELETE"].includes(req.method.toUpperCase());
         await ensureBackendReady({ runSchemaSync: false, forceRefresh: isMutating });
         next();

@@ -301,7 +301,18 @@ export type SessionCheckResult =
   | { status: 'unauthenticated'; code?: string; message?: string }
   | { status: 'network_error' };
 
+let isLogoutInFlight = false;
+let logoutSequence = 0;
+
+export function isAuthLogoutInFlight(): boolean {
+  return isLogoutInFlight;
+}
+
 export async function checkSessionStatus(): Promise<SessionCheckResult> {
+  if (isLogoutInFlight) {
+    return { status: 'unauthenticated' };
+  }
+  const seqAtStart = logoutSequence;
   try {
     const res = await fetch(`/api/auth/me?_t=${Date.now()}`, {
       method: 'GET',
@@ -312,6 +323,11 @@ export async function checkSessionStatus(): Promise<SessionCheckResult> {
         Pragma: 'no-cache'
       }
     });
+
+    // Discard stale /me responses if a logout started while this request was in flight
+    if (isLogoutInFlight || seqAtStart !== logoutSequence) {
+      return { status: 'unauthenticated' };
+    }
 
     if (res.status === 401 || res.status === 403) {
       const payload = await res.json().catch(() => ({}));
@@ -329,6 +345,9 @@ export async function checkSessionStatus(): Promise<SessionCheckResult> {
     }
 
     const payload = await res.json().catch(() => ({}));
+    if (isLogoutInFlight || seqAtStart !== logoutSequence) {
+      return { status: 'unauthenticated' };
+    }
     if (!payload.success || !payload.data) {
       clearLocalSessionCaches();
       return { status: 'unauthenticated', message: payload?.message };
@@ -340,6 +359,9 @@ export async function checkSessionStatus(): Promise<SessionCheckResult> {
     } catch {}
     return { status: 'authenticated', user };
   } catch {
+    if (isLogoutInFlight || seqAtStart !== logoutSequence) {
+      return { status: 'unauthenticated' };
+    }
     // Brief internet disconnect / aborted fetch: do NOT force logout
     return { status: 'network_error' };
   }
@@ -619,17 +641,33 @@ export async function changeCurrentUserPassword(
 }
 
 export async function logoutSession(): Promise<void> {
+  logoutSequence += 1;
+  isLogoutInFlight = true;
   clearLocalSessionCaches();
   broadcastAuthSync('LOGOUT');
   try {
-    await fetch('/api/auth/logout', {
-      method: 'POST',
-      credentials: 'include',
-      cache: 'no-store',
-      keepalive: true
-    });
-  } catch {
-    // ignore network error on logout
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const res = await fetch('/api/auth/logout', {
+          method: 'POST',
+          credentials: 'include',
+          cache: 'no-store',
+          keepalive: true
+        });
+        if (res.ok || res.status === 401 || res.status === 403) {
+          break;
+        }
+      } catch {
+        // retry once on transient network blip
+      }
+      if (attempt === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+    }
+  } finally {
+    clearLocalSessionCaches();
+    broadcastAuthSync('LOGOUT');
+    isLogoutInFlight = false;
   }
 }
 

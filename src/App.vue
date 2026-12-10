@@ -599,6 +599,8 @@ const stopNotificationPolling = () => {
 let lastFocusSyncAt = 0;
 let authSyncChannel: BroadcastChannel | null = null;
 let isReverifyingSession = false;
+let authEpoch = 0;
+const isLoggingOut = ref(false);
 
 const applyLoggedOutClientState = () => {
   isProfileModalOpen.value = false;
@@ -612,10 +614,17 @@ const applyLoggedOutClientState = () => {
 };
 
 const reverifySessionFromServer = async () => {
-  if (isReverifyingSession) return;
+  if (isReverifyingSession || isLoggingOut.value || isCheckingSession.value) return;
+  const epochAtStart = authEpoch;
   isReverifyingSession = true;
   try {
     const result = await checkSessionStatus();
+
+    // If the user initiated logout or switched session while /api/auth/me was in flight,
+    // discard this stale response so it can NEVER log the user back in.
+    if (epochAtStart !== authEpoch || isLoggingOut.value) {
+      return;
+    }
 
     // Never kick the user out on a transient internet blip or 5xx cold-start error
     if (result.status === 'network_error') {
@@ -687,11 +696,14 @@ const handleRealtimeAlert = (e: Event) => {
 
 const handleWindowFocusRefresh = () => {
   if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+  if (isLoggingOut.value || isCheckingSession.value) return;
+  if (!authenticatedUser.value && isLandingPageOpen.value) return;
   const now = Date.now();
   if (now - lastFocusSyncAt < 15000) return;
   lastFocusSyncAt = now;
+  const epochAtFocus = authEpoch;
   void reverifySessionFromServer().then(() => {
-    if (!currentUser.value) return;
+    if (epochAtFocus !== authEpoch || isLoggingOut.value || !currentUser.value) return;
     const role = currentUser.value.activeRole || currentUser.value.role;
     const isAdmin = role === 'ROLE_ADMIN' || role === 'System Administrator';
     syncFromBackendApi(isAdmin).catch(() => {});
@@ -701,6 +713,7 @@ const handleWindowFocusRefresh = () => {
 };
 
 const handlePageShow = (event: PageTransitionEvent) => {
+  if (isLoggingOut.value || isCheckingSession.value) return;
   // Always re-verify session against PostgreSQL when restored from bfcache or browser history
   if (event.persisted || authenticatedUser.value || !isLandingPageOpen.value) {
     void reverifySessionFromServer();
@@ -710,8 +723,10 @@ const handlePageShow = (event: PageTransitionEvent) => {
 const handleCrossTabAuthEvent = (payload?: { event?: string; userId?: string | null }) => {
   if (!payload || !payload.event) return;
   if (payload.event === 'LOGOUT') {
+    authEpoch += 1;
     applyLoggedOutClientState();
   } else if (payload.event === 'LOGIN') {
+    if (isLoggingOut.value) return;
     void reverifySessionFromServer();
   }
 };
@@ -1623,6 +1638,8 @@ const handleCloseLanding = () => {
 };
 
 const handleContinueAsUser = async (account: UserAccount) => {
+  authEpoch += 1;
+  const epochAtLogin = authEpoch;
   const effectiveUser = sanitizeUserAccount(account);
   const roleToUse = effectiveUser.activeRole || effectiveUser.role;
 
@@ -1684,6 +1701,10 @@ const handleContinueAsUser = async (account: UserAccount) => {
         organizations.value = seed;
       }
     } catch {}
+
+    if (epochAtLogin !== authEpoch || isLoggingOut.value) {
+      return;
+    }
 
     isLandingPageOpen.value = false;
     openDeepLinkedActivityIfPresent();
@@ -1874,24 +1895,28 @@ const handleUpdateProfile = async (updatedData: Partial<UserAccount>) => {
 };
 
 const handleLogout = async () => {
+  if (isLoggingOut.value) return;
+  isLoggingOut.value = true;
+  authEpoch += 1;
   sessionSplashMessage.value = 'Signing out...';
   isCheckingSession.value = true;
   applyLoggedOutClientState();
 
   try {
-    // Wait for backend session revocation & HttpOnly cookie clearing (capped at 3s)
-    // before presenting the landing page so closing the tab immediately after logout
-    // can never leave an active session cookie behind.
+    // Wait for backend session revocation & HttpOnly cookie clearing before unlocking the UI
+    // so any immediate reload, focus event, or tab switch can never restore the old session.
     await Promise.race([
       logoutSession(),
-      new Promise<void>((resolve) => setTimeout(resolve, 3000))
+      new Promise<void>((resolve) => setTimeout(resolve, 8000))
     ]);
   } finally {
+    applyLoggedOutClientState();
     try {
       window.history.replaceState(null, '', window.location.pathname);
     } catch {
       // ignore history error
     }
+    isLoggingOut.value = false;
     isCheckingSession.value = false;
     sessionSplashMessage.value = 'Restoring session...';
     addToast('Logged Out', 'You have been safely signed out and returned to the landing page.', 'info');

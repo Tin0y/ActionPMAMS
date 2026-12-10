@@ -142,12 +142,15 @@ export function createApiApp(options?: { enableServerlessHydration?: boolean }):
     app.use('/api', async (req, res, next) => {
       try {
         const path = req.path || '';
-        // Routes that talk directly to Postgres (auth/files/notifications/health) do not need full 7-table forced refresh
+        // Auth and health routes talk directly to PostgreSQL (never reading cached repositories);
+        // skipping 7-table repository hydration keeps /api/auth/logout, /me, and /login instantaneous on cold starts.
+        if (path.startsWith('/auth') || path === '/health') {
+          assertValidDatabaseConfig();
+          return next();
+        }
         const isDirectDbRoute =
-          path.startsWith('/auth') ||
           path.startsWith('/files') ||
-          path.startsWith('/notifications') ||
-          path === '/health';
+          path.startsWith('/notifications');
         const isMutating =
           !isDirectDbRoute &&
           ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method.toUpperCase());
